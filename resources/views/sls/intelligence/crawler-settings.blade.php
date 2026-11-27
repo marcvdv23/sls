@@ -218,11 +218,12 @@
                     <p class="eyebrow">TendersOnTime</p>
                     <h2>Preview a posting date</h2>
                 </div>
+                <div class="actions"><a class="button secondary" href="{{ route('sls.intelligence.tendersOnTimeShortlist') }}">Tender shortlist</a></div>
                 <form method="post" action="{{ route('sls.intelligence.tendersOnTimePreview') }}" class="actions">
                     @csrf
                     <label for="tendersontime-preview-date">Posting date</label>
                     <input id="tendersontime-preview-date" type="date" name="date" value="{{ old('date', now()->subDay()->toDateString()) }}" required>
-                    <button type="submit">Preview import (1 API call)</button>
+                    <button type="submit">Preview tenders (1 API call)</button>
                 </form>
             </section>
         @endif

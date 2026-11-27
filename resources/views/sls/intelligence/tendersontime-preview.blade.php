@@ -21,17 +21,24 @@
         .tot-preview td a { overflow-wrap: anywhere; }
         .tot-preview-rejections { display: grid; gap: 12px; }
         .tot-preview-rejections ul { margin: 4px 0 0; padding-left: 20px; }
+        .tot-preview details { min-width: 0; }
+        .tot-preview details summary { cursor: pointer; font-weight: 700; }
+        .tot-preview .tender-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin: 10px 0; }
+        .tot-preview .tender-meta span { display: block; color: var(--text-secondary); font-size: 12px; }
+        .tot-preview .tender-docs { display: flex; flex-wrap: wrap; gap: 12px; }
         @media (max-width: 700px) { .tot-preview td:first-child { white-space: normal; } }
     </style>
 @endpush
 
 @section('content')
     <div class="tot-preview">
+        @if ($errors->any()) <p role="alert">{{ $errors->first() }}</p> @endif
+        @if (session('status')) <p role="status">{{ session('status') }}</p> @endif
         <section class="panel stack">
             <div>
                 <p class="eyebrow">Posting date {{ $result['posting_date'] }}</p>
-                <h2>Import preview</h2>
-                <p class="muted">No records were saved. Excluded countries: {{ ($result['excluded_country_isos'] ?? []) === [] ? 'none' : implode(', ', $result['excluded_country_isos']) }}.</p>
+                <h2>Tender preview</h2>
+                <p class="muted">No records were saved. Select tenders below to add them to the shortlist. This preview expires in two hours. Excluded countries: {{ ($result['excluded_country_isos'] ?? []) === [] ? 'none' : implode(', ', $result['excluded_country_isos']) }}.</p>
             </div>
 
             @if ($result['feed_incomplete'] ?? false)
@@ -41,7 +48,7 @@
             <div class="tot-preview-stats">
                 <div class="tot-preview-stat"><strong>{{ number_format($result['total_found']) }}</strong><span>reported by API</span></div>
                 <div class="tot-preview-stat"><strong>{{ number_format($result['items_parsed']) }}</strong><span>records received</span></div>
-                <div class="tot-preview-stat"><strong>{{ number_format($result['items_found']) }}</strong><span>eligible to store</span></div>
+                <div class="tot-preview-stat"><strong>{{ number_format($result['items_found']) }}</strong><span>eligible for shortlist</span></div>
                 <div class="tot-preview-stat"><strong>{{ number_format($result['items_invalid']) }}</strong><span>invalid title or URL</span></div>
                 <div class="tot-preview-stat"><strong>{{ number_format($result['items_missing_country']) }}</strong><span>missing country code</span></div>
                 <div class="tot-preview-stat"><strong>{{ number_format($result['items_excluded_country']) }}</strong><span>excluded by country</span></div>
@@ -51,25 +58,56 @@
         </section>
 
         <section class="panel stack">
-            <h2>Eligible tenders</h2>
+            <div class="actions"><h2>Eligible tenders</h2><a class="button secondary" href="{{ route('sls.intelligence.tendersOnTimeShortlist') }}">View shortlist</a></div>
             @if ($result['items_found'] > 0)
+                <form method="post" action="{{ route('sls.intelligence.tendersOnTimeShortlist.store') }}">
+                    @csrf
+                    <input type="hidden" name="preview_token" value="{{ $previewToken }}">
                 <div class="table-wrap">
                     <table>
-                        <thead><tr><th>Country</th><th>Tender</th><th>Matched terms</th></tr></thead>
+                        <thead><tr><th>Select</th><th>Country</th><th>Tender details</th><th>Matched terms</th></tr></thead>
                         <tbody>
-                            @foreach (array_slice($result['items'], 0, 50) as $item)
+                            @foreach ($result['items'] as $item)
                                 <tr>
+                                    <td><input type="checkbox" name="selected[]" value="{{ $loop->index }}" aria-label="Shortlist {{ $item['title'] }}"></td>
                                     <td>{{ $item['country_iso'] }}</td>
-                                    <td><a href="{{ $item['source_url'] }}" target="_blank" rel="noopener noreferrer">{{ $item['title'] }}</a></td>
+                                    <td>
+                                        <details>
+                                            <summary>{{ $item['title'] }}</summary>
+                                            @if (filled($item['description'] ?? null)) <p>{{ $item['description'] }}</p> @endif
+                                            @php($meta = $item['metadata'] ?? [])
+                                            <div class="tender-meta">
+                                                @foreach (['Notice' => 'notice_number', 'Posted' => 'posting_date', 'Closes' => 'closing_date', 'Buyer' => 'purchaser_name', 'Buyer email' => 'purchaser_email', 'Buyer website' => 'purchaser_website', 'Value' => 'tender_value', 'Currency' => 'currency', 'Financier' => 'financier', 'Bidding type' => 'bidding_type', 'CPV' => 'cpv'] as $label => $key)
+                                                    @if (filled($meta[$key] ?? null)) <div><span>{{ $label }}</span>{{ $meta[$key] }}</div> @endif
+                                                @endforeach
+                                            </div>
+                                            <div class="tender-docs">
+                                                @if (filled($item['source_url'] ?? null)) <a href="{{ $item['source_url'] }}" target="_blank" rel="noopener noreferrer">Open source</a> @endif
+                                                @foreach (($meta['additional_documents'] ?? []) as $document)
+                                                    <a href="{{ $document }}" target="_blank" rel="noopener noreferrer">Document {{ $loop->iteration }}</a>
+                                                @endforeach
+                                            </div>
+                                            @if (is_array($meta['raw_api_record'] ?? null))
+                                                <details style="margin-top:10px;">
+                                                    <summary>All API fields</summary>
+                                                    <dl>
+                                                        @foreach ($meta['raw_api_record'] as $field => $value)
+                                                            <dt>{{ str_replace('_', ' ', (string) $field) }}</dt>
+                                                            <dd>{{ is_scalar($value) || $value === null ? $value : json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) }}</dd>
+                                                        @endforeach
+                                                    </dl>
+                                                </details>
+                                            @endif
+                                        </details>
+                                    </td>
                                     <td>{{ implode(', ', $item['matched_keywords']) }}</td>
                                 </tr>
                             @endforeach
                         </tbody>
                     </table>
                 </div>
-                @if ($result['items_found'] > 50)
-                    <p class="muted">Showing the first 50 of {{ number_format($result['items_found']) }} eligible tenders.</p>
-                @endif
+                    <p><button type="submit">Shortlist selected tenders</button></p>
+                </form>
             @else
                 <p class="muted">No tenders passed the current checks for this date.</p>
             @endif

@@ -4,6 +4,7 @@ use App\Models\Country;
 use App\Models\CountryMonitorRun;
 use App\Models\CountryUpdate;
 use App\Models\CountryUpdateOpportunity;
+use App\Models\TendersOnTimeShortlist;
 use App\Models\CountryUpdateOrganization;
 use App\Models\ChatAnswerLog;
 use App\Models\CrawlerSetting;
@@ -89,6 +90,7 @@ use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -9659,12 +9661,6 @@ $crawlerSettingDefinitions = fn (): array => [
         'value_type' => 'secret',
         'default' => (string) env('SAM_GOV_API_KEY', env('SAM_API_KEY', '')),
     ],
-    'tendersontime_enabled' => [
-        'label' => 'Enable TendersOnTime import',
-        'description' => 'Run the daily 2Interact tender import after the API credentials are configured on the server.',
-        'value_type' => 'boolean',
-        'default' => 'false',
-    ],
     'tendersontime_username' => [
         'label' => 'TendersOnTime API username',
         'description' => 'Username for the 2Interact subscription.',
@@ -9682,18 +9678,6 @@ $crawlerSettingDefinitions = fn (): array => [
         'description' => 'Date-based JSON feed endpoint. Do not include credentials in this URL.',
         'value_type' => 'string',
         'default' => 'https://tmproject.tendersontime.org/tmpApi/tender-pull-json-2interact.php',
-    ],
-    'tendersontime_import_slots' => [
-        'label' => 'TendersOnTime daily run times',
-        'description' => 'Server-time HH:MM slots. One previous-day pull uses one of the daily API calls.',
-        'value_type' => 'csv_times',
-        'default' => '06:10',
-    ],
-    'tendersontime_lookback_days' => [
-        'label' => 'TendersOnTime posting-date lookback',
-        'description' => 'Days before each run to request. Use 1 for the completed previous day.',
-        'value_type' => 'integer',
-        'default' => '1',
     ],
     'tendersontime_excluded_country_isos' => [
         'label' => 'TendersOnTime excluded countries',
@@ -9936,15 +9920,12 @@ $crawlerSettingGroups = fn (): array => [
     ],
     'tendersontime' => [
         'title' => 'TendersOnTime',
-        'description' => 'Controls the 2Interact daily tender feed and country exclusions.',
+        'description' => 'Credentials and country exclusions for the manual preview and shortlist.',
         'workspace' => 'social_security',
         'keys' => [
-            'tendersontime_enabled',
             'tendersontime_username',
             'tendersontime_api_key',
             'tendersontime_endpoint_url',
-            'tendersontime_import_slots',
-            'tendersontime_lookback_days',
             'tendersontime_excluded_country_isos',
         ],
     ],
@@ -10129,8 +10110,76 @@ Route::post('/sls/intelligence/tendersontime-preview', function (Request $reques
         return back()->withErrors(['date' => $exception->getMessage()]);
     }
 
-    return view('sls.intelligence.tendersontime-preview', ['result' => $result]);
+    $token = Str::random(40);
+    Cache::put('tendersontime-preview:' . WorkspaceContext::currentWorkspaceId() . ':' . auth()->id() . ':' . $token, $result, now()->addHours(2));
+
+    return redirect()->route('sls.intelligence.tendersOnTimePreview.show', $token);
 })->name('sls.intelligence.tendersOnTimePreview');
+
+Route::get('/sls/intelligence/tendersontime-preview/{token}', function (string $token) {
+    abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
+
+    $result = Cache::get('tendersontime-preview:' . WorkspaceContext::currentWorkspaceId() . ':' . auth()->id() . ':' . $token);
+    if (! is_array($result)) {
+        return redirect()->route('sls.intelligence.crawlerSettings')->withErrors(['preview' => 'The preview expired. Fetch the posting date again.']);
+    }
+
+    return view('sls.intelligence.tendersontime-preview', ['result' => $result, 'previewToken' => $token]);
+})->name('sls.intelligence.tendersOnTimePreview.show');
+
+Route::post('/sls/intelligence/tendersontime-shortlist', function (Request $request, TendersOnTimeImportService $importer) {
+    abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
+
+    $data = $request->validate([
+        'preview_token' => ['required', 'string', 'size:40'],
+        'selected' => ['required', 'array', 'min:1'],
+        'selected.*' => ['required', 'integer', 'distinct', 'min:0'],
+    ]);
+    $key = 'tendersontime-preview:' . WorkspaceContext::currentWorkspaceId() . ':' . auth()->id() . ':' . $data['preview_token'];
+    $items = Cache::get($key)['items'] ?? null;
+
+    if (! is_array($items)) {
+        return redirect()->route('sls.intelligence.crawlerSettings')->withErrors(['preview' => 'The preview expired. Fetch the posting date again.']);
+    }
+
+    $selected = collect($data['selected'])->map(function ($index) use ($items) {
+        if (! array_key_exists((int) $index, $items)) {
+            abort(422, 'The selected tender is not in this preview.');
+        }
+
+        return $items[(int) $index];
+    });
+
+    try {
+        DB::transaction(function () use ($selected, $importer) {
+            foreach ($selected as $item) {
+                $importer->shortlist($item, auth()->id());
+            }
+        });
+    } catch (\Throwable $exception) {
+        return back()->withErrors(['preview' => $exception->getMessage()]);
+    }
+
+    Cache::forget($key);
+
+    return redirect()->route('sls.intelligence.tendersOnTimeShortlist')->with('status', $selected->count() . ' tender(s) shortlisted for monitoring.');
+})->name('sls.intelligence.tendersOnTimeShortlist.store');
+
+Route::get('/sls/intelligence/tendersontime-shortlist', function () {
+    abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
+
+    return view('sls.intelligence.tendersontime-shortlist', [
+        'shortlist' => TendersOnTimeShortlist::query()->with('countryUpdate.country')->latest()->paginate(50),
+    ]);
+})->name('sls.intelligence.tendersOnTimeShortlist');
+
+Route::delete('/sls/intelligence/tendersontime-shortlist/{id}', function (int $id) {
+    abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
+
+    TendersOnTimeShortlist::query()->findOrFail($id)->delete();
+
+    return back()->with('status', 'Tender removed from the shortlist. The review record was kept.');
+})->name('sls.intelligence.tendersOnTimeShortlist.remove');
 
 Route::get('/sls/intelligence/keywords', function () use ($seedIntelligenceRegistries) {
     $seedIntelligenceRegistries();

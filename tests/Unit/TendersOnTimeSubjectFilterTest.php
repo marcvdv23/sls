@@ -50,4 +50,35 @@ class TendersOnTimeSubjectFilterTest extends TestCase
 
         $this->assertSame(['GB', 'CN', 'IN'], $method->invoke(new TendersOnTimeImportService, 'GB'));
     }
+
+    public function test_preview_and_saved_metadata_retain_the_tender_description_and_raw_fields(): void
+    {
+        $method = new ReflectionMethod(TendersOnTimeImportService::class, 'normalizeTender');
+        $tender = $method->invoke(new TendersOnTimeImportService, [
+            'tot_id' => '123',
+            'title' => 'Pension administration system',
+            'description' => 'Implementation of a new pension platform.',
+            'country_iso' => 'GB',
+            'notice_document' => 'https://example.org/notice.pdf',
+            'extra_provider_field' => 'Supplier briefing',
+        ], '2026-11-26');
+
+        $this->assertSame('Implementation of a new pension platform.', $tender['description']);
+        $this->assertSame('Supplier briefing', $tender['metadata']['raw_api_record']['extra_provider_field']);
+        $this->assertSame('https://example.org/notice.pdf', $tender['source_url']);
+    }
+
+    public function test_non_http_document_links_are_not_exposed(): void
+    {
+        $method = new ReflectionMethod(TendersOnTimeImportService::class, 'normalizeTender');
+        $tender = $method->invoke(new TendersOnTimeImportService, [
+            'title' => 'Pension administration system',
+            'country_iso' => 'GB',
+            'notice_document' => 'javascript:alert(1)',
+            'additional_documents' => ['https://example.org/notice.pdf'],
+        ], '2026-11-26');
+
+        $this->assertSame('https://example.org/notice.pdf', $tender['source_url']);
+        $this->assertSame('', $tender['metadata']['notice_document']);
+    }
 }

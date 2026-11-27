@@ -3128,24 +3128,6 @@ $scheduleEurLexBackfillMonitor = function (string $runTime, array $options, stri
         ->onOneServer();
 };
 
-$scheduleTendersOnTimeImport = function (string $runTime, array $options, string $name): void {
-    Schedule::call(function () use ($options) {
-        if (filled($options['workspace_id'] ?? null)) {
-            WorkspaceContext::forceWorkspace((int) $options['workspace_id']);
-        }
-
-        app(TendersOnTimeImportService::class)->import(
-            date: now()->subDays(max(0, (int) ($options['lookback_days'] ?? 1)))->toDateString(),
-            dryRun: false,
-            endpoint: (string) ($options['endpoint'] ?? env('TENDERSONTIME_ENDPOINT', 'https://tmproject.tendersontime.org/tmpApi/tender-pull-json-2interact.php')),
-        );
-    })
-        ->name($name)
-        ->dailyAt($runTime)
-        ->withoutOverlapping()
-        ->onOneServer();
-};
-
 foreach ($dailySlots as $slotIndex => $runTime) {
     $scheduleCountryMonitor($runTime, [
         'cycle' => (int) $crawlerSetting('daily_batch_size', config('country_intelligence.daily_batch_size')),
@@ -3368,25 +3350,9 @@ try {
             ->where('status', 'active')
             ->orderBy('workspace_key')
             ->get(['id', 'workspace_key'])
-            ->each(function ($workspace) use ($scheduleEuLegislationMonitor, $scheduleEurLexBackfillMonitor, $scheduleTendersOnTimeImport, $workspaceCrawlerSetting, $workspaceTimeList): void {
+            ->each(function ($workspace) use ($scheduleEuLegislationMonitor, $scheduleEurLexBackfillMonitor, $workspaceCrawlerSetting, $workspaceTimeList): void {
                 $workspaceId = (int) $workspace->id;
                 $workspaceKey = (string) $workspace->workspace_key;
-                $tendersOnTimeEnabled = filter_var($workspaceCrawlerSetting($workspaceId, 'tendersontime_enabled', 'false'), FILTER_VALIDATE_BOOL);
-
-                if ($tendersOnTimeEnabled) {
-                    $tendersOnTimeSlots = $workspaceTimeList($workspaceId, 'tendersontime_import_slots', ['06:10']);
-                    $endpoint = (string) $workspaceCrawlerSetting($workspaceId, 'tendersontime_endpoint_url', env('TENDERSONTIME_ENDPOINT', 'https://tmproject.tendersontime.org/tmpApi/tender-pull-json-2interact.php'));
-                    $lookbackDays = max(0, (int) $workspaceCrawlerSetting($workspaceId, 'tendersontime_lookback_days', 1));
-
-                    foreach ($tendersOnTimeSlots as $slotIndex => $runTime) {
-                        $scheduleTendersOnTimeImport($runTime, [
-                            'workspace_id' => $workspaceId,
-                            'endpoint' => $endpoint,
-                            'lookback_days' => $lookbackDays,
-                        ], 'sls-workspace-' . Str::slug($workspaceKey) . '-tendersontime-' . $slotIndex);
-                    }
-                }
-
                 $hasEuLegislationMonitor = DB::table('review_focuses')
                     ->where('workspace_id', $workspaceId)
                     ->where('focus_key', 'legislation')

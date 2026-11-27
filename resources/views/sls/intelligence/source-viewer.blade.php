@@ -196,6 +196,9 @@
             <section class="tender-details" aria-label="Tender details">
                 <p class="eyebrow">Tender Details</p>
                 <h2>{{ $tendersOnTimeMeta['document_type'] ?? 'Tender notice' }}</h2>
+                @if (filled($tendersOnTimeMeta['description'] ?? null))
+                    <p>{{ $tendersOnTimeMeta['description'] }}</p>
+                @endif
                 <div class="tender-details-grid">
                     @foreach ([
                         'Notice number' => $tendersOnTimeMeta['notice_number'] ?? null,
@@ -228,6 +231,17 @@
                             <li><a href="{{ $documentUrl }}" target="_blank" rel="noopener noreferrer">{{ $loop->first ? 'Notice document' : 'Additional document ' . ($loop->iteration - 1) }}</a></li>
                         @endforeach
                     </ul>
+                @endif
+                @if (is_array($tendersOnTimeMeta['raw_api_record'] ?? null))
+                    <details style="margin-top:12px;">
+                        <summary>All API fields</summary>
+                        <dl>
+                            @foreach ($tendersOnTimeMeta['raw_api_record'] as $field => $value)
+                                <dt>{{ str_replace('_', ' ', (string) $field) }}</dt>
+                                <dd>{{ is_scalar($value) || $value === null ? $value : json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) }}</dd>
+                            @endforeach
+                        </dl>
+                    </details>
                 @endif
             </section>
         @endif

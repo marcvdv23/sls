@@ -121,6 +121,7 @@
                         'Intelligence' => [
                             ['Regulatory Radar', route('sls.intelligence.review', ['focus' => 'legislation', 'region' => 'global', 'retrieved' => 'all', 'country_q' => 'European Union']), 'sls.intelligence.review', 'REG'],
                             ['News & Tenders', route('sls.intelligence.review', ['focus' => 'all', 'region' => 'all', 'retrieved' => 'current']), 'sls.intelligence.review', 'REV'],
+                            ...($slsCurrentWorkspace?->workspace_key === 'social_security' ? [['Tender Shortlist', route('sls.intelligence.tendersOnTimeShortlist'), 'sls.intelligence.tendersOnTimeShortlist*', 'TND']] : []),
                             ['Add Story', route('sls.intelligence.stories.create'), 'sls.intelligence.stories.*', '+'],
                             ['Opportunity Intake', route('sls.intelligence.opportunityIntake.create'), 'sls.intelligence.opportunityIntake.*', 'IN'],
                             ['Awarded Companies', route('sls.intelligence.awardedCompanies.index'), 'sls.intelligence.awardedCompanies.*', 'AWD'],

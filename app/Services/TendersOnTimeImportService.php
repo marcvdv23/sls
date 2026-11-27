@@ -6,6 +6,7 @@ use App\Models\Country;
 use App\Models\CountryMonitorRun;
 use App\Models\CountryTopic;
 use App\Models\CountryUpdate;
+use App\Models\TendersOnTimeShortlist;
 use App\Support\CountryUpdateDedupeRules;
 use App\Support\ReviewFocuses;
 use App\Support\WorkspaceContext;
@@ -32,7 +33,7 @@ class TendersOnTimeImportService
     ): array {
         $startedAt = now();
         $postingDate = Carbon::parse($date)->toDateString();
-        $endpoint ??= env('TENDERSONTIME_ENDPOINT', 'https://tmproject.tendersontime.org/tmpApi/tender-pull-json-2interact.php');
+        $endpoint ??= (string) (WorkspaceContext::settingValue('crawler_settings', 'tendersontime_endpoint_url') ?: env('TENDERSONTIME_ENDPOINT', 'https://tmproject.tendersontime.org/tmpApi/tender-pull-json-2interact.php'));
         $username ??= (string) (WorkspaceContext::settingValue('crawler_settings', 'tendersontime_username') ?: env('TENDERSONTIME_USERNAME', '2interact'));
         if ($key === null) {
             $storedKey = WorkspaceContext::settingValue('crawler_settings', 'tendersontime_api_key');
@@ -96,7 +97,7 @@ class TendersOnTimeImportService
         }
 
         $validItems = $parsedItems
-            ->filter(fn (array $item) => filled($item['source_url']) && filled($item['title']));
+            ->filter(fn (array $item) => $this->isHttpUrl((string) $item['source_url']) && filled($item['title']));
         $countryItems = $validItems
             ->filter(fn (array $item) => preg_match('/^[A-Z]{2}$/', (string) $item['country_iso']) === 1);
         $allowedItems = $countryItems
@@ -164,6 +165,30 @@ class TendersOnTimeImportService
         ];
     }
 
+    public function shortlist(array $item, ?int $userId): TendersOnTimeShortlist
+    {
+        if (! $this->isHttpUrl((string) ($item['source_url'] ?? '')) || blank($item['title'] ?? null) || ($item['matched_keywords'] ?? []) === []
+            || $this->isOutOfScopeTender($item) || in_array($item['country_iso'] ?? '', $this->excludedCountryIsos(null), true)) {
+            throw new RuntimeException('This tender is not eligible for the shortlist. Refresh the preview.');
+        }
+
+        $update = $this->storeTender($item);
+        if ($update->review_status === 'rejected') {
+            $update->forceFill([
+                'review_status' => 'unreviewed',
+                'rejection_reason_code' => null,
+                'rejection_reason' => null,
+                'rejected_at' => null,
+            ])->save();
+            $update = $this->storeTender($item);
+        }
+
+        return TendersOnTimeShortlist::query()->firstOrCreate(
+            ['workspace_id' => WorkspaceContext::currentWorkspaceId(), 'country_update_id' => $update->id],
+            ['shortlisted_by_user_id' => $userId]
+        );
+    }
+
     private function normalizeTender(array $item, string $postingDate): array
     {
         $requestedPostingDate = $postingDate;
@@ -171,9 +196,10 @@ class TendersOnTimeImportService
         $title = $this->cleanText($item['title'] ?? $item['tender_title'] ?? '');
         $description = $this->cleanText($item['description'] ?? $item['tender_description'] ?? '');
         $noticeDocument = trim((string) ($item['notice_document'] ?? $item['document_url'] ?? $item['url'] ?? ''));
+        $noticeDocument = $this->isHttpUrl($noticeDocument) ? $noticeDocument : '';
         $additionalDocuments = collect($item['additional_documents'] ?? [])
             ->map(fn ($url) => trim((string) $url))
-            ->filter()
+            ->filter(fn (string $url) => $this->isHttpUrl($url))
             ->values()
             ->all();
         $sourceUrl = $noticeDocument ?: ($additionalDocuments[0] ?? '');
@@ -212,6 +238,7 @@ class TendersOnTimeImportService
 
         $metadata = [
             'external_id' => $externalId,
+            'description' => $description,
             'notice_number' => $noticeNumber,
             'document_type' => $documentType,
             'bidding_type' => $biddingType,
@@ -229,6 +256,7 @@ class TendersOnTimeImportService
             'cpv' => $cpv,
             'notice_document' => $noticeDocument,
             'additional_documents' => $additionalDocuments,
+            'raw_api_record' => $item,
         ];
 
         return [
@@ -236,6 +264,7 @@ class TendersOnTimeImportService
             'country_iso' => $countryIso,
             'country_name' => $countryName,
             'title' => $title,
+            'description' => $description,
             'match_text' => $title . ' ' . $description,
             'source_name' => 'TendersOnTime',
             'source_url' => $sourceUrl,
@@ -395,6 +424,12 @@ class TendersOnTimeImportService
             '/\b(?:cleaning|janitorial|housekeeping|catering|landscaping|painting|plumbing|furniture|stationery|office supplies|construction|renovation|refurbishment|repair works?|civil works|road works?|building maintenance|maintenance of (?:buildings?|offices?|premises)|electrical works?|hvac|air conditioning|coal|boiler|vehicles?|medical supplies|security guards?|guarding services|pest control|waste collection|power back-?up equipment|ups power|graduate internship|internship programme|bursary scheme)\b|\b(?:provision|procurement|supply) of (?:general |medical |health |motor |property |group )?insurance (?:cover|services|polic(?:y|ies))\b/i',
             $title
         );
+    }
+
+    private function isHttpUrl(string $url): bool
+    {
+        return filter_var($url, FILTER_VALIDATE_URL) !== false
+            && in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true);
     }
 
     private function excludedCountryIsos(?string $override): array
