@@ -104,8 +104,11 @@ class TendersOnTimeImportService
         $matchedItems = $allowedItems
             ->map(fn (array $item) => $this->withMatchedKeywords($item))
             ->values();
-        $items = $matchedItems
+        $keywordItems = $matchedItems
             ->filter(fn (array $item) => $item['matched_keywords'] !== [])
+            ->values();
+        $items = $keywordItems
+            ->reject(fn (array $item) => $this->isOutOfScopeTender($item))
             ->values();
         $filteredOut = $parsedItems->count() - $items->count();
         $rawInspectionItems = $inspectRawLimit > 0
@@ -143,12 +146,14 @@ class TendersOnTimeImportService
             'items_invalid' => $parsedItems->count() - $validItems->count(),
             'items_missing_country' => $validItems->count() - $countryItems->count(),
             'items_excluded_country' => $countryItems->count() - $allowedItems->count(),
-            'items_unmatched' => $matchedItems->count() - $items->count(),
+            'items_unmatched' => $matchedItems->count() - $keywordItems->count(),
+            'items_out_of_scope' => $keywordItems->count() - $items->count(),
             'excluded_country_isos' => $excludedCountryIsos,
             'rejection_examples' => [
                 'missing_country' => $validItems->diffKeys($countryItems)->take(3)->map(fn (array $item) => $item['title'])->values()->all(),
                 'excluded_country' => $countryItems->diffKeys($allowedItems)->take(3)->map(fn (array $item) => $item['country_iso'] . ' | ' . $item['title'])->values()->all(),
                 'unmatched' => $matchedItems->filter(fn (array $item) => $item['matched_keywords'] === [])->take(3)->map(fn (array $item) => $item['country_iso'] . ' | ' . $item['title'])->values()->all(),
+                'out_of_scope' => $keywordItems->filter(fn (array $item) => $this->isOutOfScopeTender($item))->take(3)->map(fn (array $item) => $item['country_iso'] . ' | ' . $item['title'])->values()->all(),
             ],
             'items_found' => $items->count(),
             'items_filtered_out' => $filteredOut,
@@ -367,6 +372,17 @@ class TendersOnTimeImportService
             'performance management' => Str::contains($text, ['employee', 'personnel', 'staff', 'workforce', 'talent', 'human resource', 'hrms', 'hris']),
             default => true,
         };
+    }
+
+    private function isOutOfScopeTender(array $item): bool
+    {
+        $title = Str::lower(Str::ascii((string) ($item['title'] ?? '')));
+
+        // Physical goods and facilities work can mention a relevant agency without being a product opportunity.
+        return (bool) preg_match(
+            '/\b(?:cleaning|janitorial|housekeeping|catering|landscaping|painting|plumbing|furniture|stationery|office supplies|construction|renovation|refurbishment|repair works?|civil works|road works?|building maintenance|maintenance of (?:buildings?|offices?|premises)|electrical works?|hvac|air conditioning|coal|boiler|vehicles?|medical supplies|security guards?|guarding services|pest control|waste collection)\b/i',
+            $title
+        );
     }
 
     private function excludedCountryIsos(?string $override): array
