@@ -911,7 +911,7 @@ Artisan::command('sls:eurlex-backfill {--workspace=sustainability_consulting : W
     return ($result['errors'] ?? []) === [] ? 0 : 1;
 })->purpose('Backfill EU legislation from EUR-Lex webservice into Review Desk and searchable law documents');
 
-Artisan::command('sls:tendersontime-import {--workspace=2interact : Workspace key to import into} {--date= : Posting date YYYY-MM-DD, defaults to yesterday} {--endpoint= : API endpoint override} {--username= : API username override} {--key= : API key override} {--timeout=45 : HTTP timeout seconds} {--inspect=0 : Show this many raw API records in detail without storing skipped records} {--check-documents : With --inspect, check source/document URLs with HEAD requests} {--dry-run : Fetch and parse without saving}', function (TendersOnTimeImportService $importer) {
+Artisan::command('sls:tendersontime-import {--workspace=2interact : Workspace key to import into} {--date= : Posting date YYYY-MM-DD, defaults to yesterday} {--endpoint= : API endpoint override} {--username= : API username override} {--key= : API key override} {--exclude-countries= : Comma-separated ISO codes to exclude for this run} {--timeout=45 : HTTP timeout seconds} {--inspect=0 : Show this many raw API records in detail without storing skipped records} {--check-documents : With --inspect, check source/document URLs with HEAD requests} {--dry-run : Fetch and parse without saving}', function (TendersOnTimeImportService $importer) {
     $workspaceKey = trim((string) $this->option('workspace'));
     if (in_array(Str::lower($workspaceKey), ['2interact', '2_interact', 'social_security'], true)) {
         $workspaceKey = 'social_security';
@@ -948,6 +948,7 @@ Artisan::command('sls:tendersontime-import {--workspace=2interact : Workspace ke
             timeoutSeconds: max(10, (int) $this->option('timeout')),
             inspectRawLimit: max(0, (int) $this->option('inspect')),
             checkDocuments: (bool) $this->option('check-documents'),
+            excludeCountries: $this->option('exclude-countries') === null ? null : (string) $this->option('exclude-countries'),
         );
     } catch (Throwable $exception) {
         $this->error($exception->getMessage());
@@ -961,10 +962,26 @@ Artisan::command('sls:tendersontime-import {--workspace=2interact : Workspace ke
     $this->line('Total found at API: ' . $result['total_found']);
     $this->line('Total shown by API: ' . $result['total_shown']);
     $this->line('Items parsed: ' . ($result['items_parsed'] ?? $result['items_found']));
+    if ($result['feed_incomplete'] ?? false) {
+        $this->warn('API response is incomplete for this date. Check the subscription response limit with TendersOnTime.');
+    }
+    $this->line('Invalid title or source URL: ' . ($result['items_invalid'] ?? 0));
+    $this->line('Missing or invalid country code: ' . ($result['items_missing_country'] ?? 0));
+    $this->line('Excluded by country: ' . ($result['items_excluded_country'] ?? 0));
+    $this->line('No matching tender subject keyword: ' . ($result['items_unmatched'] ?? 0));
+    $this->line('Excluded country codes: ' . (($result['excluded_country_isos'] ?? []) === [] ? 'none' : implode(', ', $result['excluded_country_isos'])));
     $this->line('Items matching 2Interact keywords: ' . $result['items_found']);
-    $this->line('Items skipped without keyword match: ' . ($result['items_filtered_out'] ?? 0));
+    $this->line('Items skipped before storage: ' . ($result['items_filtered_out'] ?? 0));
     $this->line('Items stored/updated: ' . $result['stored_count']);
     $this->line('Endpoint: ' . $result['endpoint']);
+
+    if ((bool) $this->option('dry-run')) {
+        foreach (($result['rejection_examples'] ?? []) as $reason => $titles) {
+            foreach ($titles as $title) {
+                $this->line('Skipped (' . str_replace('_', ' ', $reason) . '): ' . Str::limit($title, 160));
+            }
+        }
+    }
 
     foreach (array_slice($result['items'], 0, 20) as $item) {
         $this->line(sprintf(

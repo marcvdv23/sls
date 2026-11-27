@@ -68,6 +68,7 @@ use App\Services\SourceMaintenanceImportService;
 use App\Services\SocialSecurityAdminDocumentService;
 use App\Services\SerpApiSearchService;
 use App\Services\TenderAwardLookupService;
+use App\Services\TendersOnTimeImportService;
 use App\Services\UniversityMarketCrawlerService;
 use App\Services\UniversitySurveyCrawlerService;
 use App\Support\CountryUpdateClassifier;
@@ -9658,6 +9659,48 @@ $crawlerSettingDefinitions = fn (): array => [
         'value_type' => 'secret',
         'default' => (string) env('SAM_GOV_API_KEY', env('SAM_API_KEY', '')),
     ],
+    'tendersontime_enabled' => [
+        'label' => 'Enable TendersOnTime import',
+        'description' => 'Run the daily 2Interact tender import after the API credentials are configured on the server.',
+        'value_type' => 'boolean',
+        'default' => 'false',
+    ],
+    'tendersontime_username' => [
+        'label' => 'TendersOnTime API username',
+        'description' => 'Username for the 2Interact subscription.',
+        'value_type' => 'string',
+        'default' => (string) env('TENDERSONTIME_USERNAME', '2interact'),
+    ],
+    'tendersontime_api_key' => [
+        'label' => 'TendersOnTime API key',
+        'description' => 'Stored encrypted. Leave blank to keep the current key.',
+        'value_type' => 'secret',
+        'default' => '',
+    ],
+    'tendersontime_endpoint_url' => [
+        'label' => 'TendersOnTime endpoint URL',
+        'description' => 'Date-based JSON feed endpoint. Do not include credentials in this URL.',
+        'value_type' => 'string',
+        'default' => 'https://tmproject.tendersontime.org/tmpApi/tender-pull-json-2interact.php',
+    ],
+    'tendersontime_import_slots' => [
+        'label' => 'TendersOnTime daily run times',
+        'description' => 'Server-time HH:MM slots. One previous-day pull uses one of the daily API calls.',
+        'value_type' => 'csv_times',
+        'default' => '06:10',
+    ],
+    'tendersontime_lookback_days' => [
+        'label' => 'TendersOnTime posting-date lookback',
+        'description' => 'Days before each run to request. Use 1 for the completed previous day.',
+        'value_type' => 'integer',
+        'default' => '1',
+    ],
+    'tendersontime_excluded_country_isos' => [
+        'label' => 'TendersOnTime excluded countries',
+        'description' => 'Optional comma-separated two-letter country codes, for example IN, CN. The API still returns these records; SLS skips them before storing.',
+        'value_type' => 'string',
+        'default' => '',
+    ],
     'daily_batch_size' => [
         'label' => 'Countries per scheduled news slot',
         'description' => 'How many countries the rotating news monitor checks in each scheduled slot.',
@@ -9891,6 +9934,20 @@ $crawlerSettingGroups = fn (): array => [
             'global_tender_sweep_max_results',
         ],
     ],
+    'tendersontime' => [
+        'title' => 'TendersOnTime',
+        'description' => 'Controls the 2Interact daily tender feed and country exclusions.',
+        'workspace' => 'social_security',
+        'keys' => [
+            'tendersontime_enabled',
+            'tendersontime_username',
+            'tendersontime_api_key',
+            'tendersontime_endpoint_url',
+            'tendersontime_import_slots',
+            'tendersontime_lookback_days',
+            'tendersontime_excluded_country_isos',
+        ],
+    ],
     'ilo' => [
         'title' => 'ILO and social-protection discovery',
         'description' => 'Controls weekly ILO profile and project-discovery crawls.',
@@ -9997,6 +10054,14 @@ Route::post('/sls/intelligence/crawler-settings', function (Request $request) us
         $definition = $definitions[$key];
         $value = trim((string) $value);
 
+        if ($definition['value_type'] === 'secret' && $value === '') {
+            continue;
+        }
+
+        if ($key === 'tendersontime_api_key') {
+            $value = \Illuminate\Support\Facades\Crypt::encryptString($value);
+        }
+
         if ($definition['value_type'] === 'integer') {
             $value = (string) max(0, (int) $value);
         }
@@ -10027,6 +10092,16 @@ Route::post('/sls/intelligence/crawler-settings', function (Request $request) us
             $value = $times->implode(',');
         }
 
+        if ($key === 'tendersontime_excluded_country_isos') {
+            $codes = collect(preg_split('/[\s,]+/', strtoupper($value)) ?: [])->filter()->unique()->values();
+
+            if ($codes->contains(fn (string $code) => preg_match('/^[A-Z]{2}$/', $code) !== 1)) {
+                return back()->withErrors([$key => 'Use comma-separated two-letter country codes.'])->withInput();
+            }
+
+            $value = $codes->implode(',');
+        }
+
         CrawlerSetting::query()->updateOrCreate(
             ['setting_key' => $key],
             [
@@ -10040,6 +10115,22 @@ Route::post('/sls/intelligence/crawler-settings', function (Request $request) us
 
     return back()->with('status', 'Crawler settings saved. The scheduler will pick up these settings on its next minute tick.');
 })->name('sls.intelligence.crawlerSettings.update');
+
+Route::post('/sls/intelligence/tendersontime-preview', function (Request $request, TendersOnTimeImportService $importer) {
+    abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
+
+    $data = $request->validate([
+        'date' => ['required', 'date_format:Y-m-d'],
+    ]);
+
+    try {
+        $result = $importer->import(date: $data['date'], dryRun: true);
+    } catch (\Throwable $exception) {
+        return back()->withErrors(['date' => $exception->getMessage()]);
+    }
+
+    return view('sls.intelligence.tendersontime-preview', ['result' => $result]);
+})->name('sls.intelligence.tendersOnTimePreview');
 
 Route::get('/sls/intelligence/keywords', function () use ($seedIntelligenceRegistries) {
     $seedIntelligenceRegistries();

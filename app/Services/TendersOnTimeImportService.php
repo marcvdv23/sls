@@ -8,9 +8,12 @@ use App\Models\CountryTopic;
 use App\Models\CountryUpdate;
 use App\Support\CountryUpdateDedupeRules;
 use App\Support\ReviewFocuses;
+use App\Support\WorkspaceContext;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -25,27 +28,45 @@ class TendersOnTimeImportService
         int $timeoutSeconds = 45,
         int $inspectRawLimit = 0,
         bool $checkDocuments = false,
+        ?string $excludeCountries = null,
     ): array {
         $startedAt = now();
         $postingDate = Carbon::parse($date)->toDateString();
         $endpoint ??= env('TENDERSONTIME_ENDPOINT', 'https://tmproject.tendersontime.org/tmpApi/tender-pull-json-2interact.php');
-        $username ??= env('TENDERSONTIME_USERNAME');
-        $key ??= env('TENDERSONTIME_KEY');
-
-        if (blank($username) || blank($key)) {
-            throw new RuntimeException('TendersOnTime credentials are not configured. Set TENDERSONTIME_USERNAME and TENDERSONTIME_KEY.');
+        $username ??= (string) (WorkspaceContext::settingValue('crawler_settings', 'tendersontime_username') ?: env('TENDERSONTIME_USERNAME', '2interact'));
+        if ($key === null) {
+            $storedKey = WorkspaceContext::settingValue('crawler_settings', 'tendersontime_api_key');
+            if (filled($storedKey)) {
+                try {
+                    $key = Crypt::decryptString((string) $storedKey);
+                } catch (\Throwable) {
+                    throw new RuntimeException('Stored TendersOnTime API key cannot be decrypted. Enter it again in Crawler Settings.');
+                }
+            } else {
+                $key = env('TENDERSONTIME_KEY');
+            }
         }
 
-        $response = Http::timeout(max(10, $timeoutSeconds))
-            ->acceptJson()
-            ->get($endpoint, [
-                'username' => $username,
-                'key' => $key,
-                'date' => $postingDate,
-            ]);
+        if (blank($username) || blank($key)) {
+            throw new RuntimeException('TendersOnTime credentials are not configured. Set them in 2Interact Crawler Settings or on the server.');
+        }
+
+        $excludedCountryIsos = $this->excludedCountryIsos($excludeCountries);
+
+        try {
+            $response = Http::timeout(max(10, $timeoutSeconds))
+                ->acceptJson()
+                ->get($endpoint, [
+                    'username' => $username,
+                    'key' => $key,
+                    'date' => $postingDate,
+                ]);
+        } catch (\Throwable) {
+            throw new RuntimeException('TendersOnTime API request failed. Check the endpoint and server connectivity.');
+        }
 
         if (! $response->ok()) {
-            throw new RuntimeException('TendersOnTime API returned HTTP ' . $response->status() . ': ' . Str::limit((string) $response->body(), 500));
+            throw new RuntimeException('TendersOnTime API returned HTTP ' . $response->status() . '.');
         }
 
         $payload = $response->json();
@@ -54,16 +75,36 @@ class TendersOnTimeImportService
         }
 
         if (($payload['status'] ?? null) !== 'success') {
-            throw new RuntimeException('TendersOnTime API error: ' . (string) ($payload['message'] ?? 'Unknown error'));
+            throw new RuntimeException('TendersOnTime API rejected the request. Check the account and API validity.');
         }
 
         $parsedItems = collect($payload['data'] ?? [])
             ->filter(fn ($item) => is_array($item))
             ->map(fn (array $item) => $this->normalizeTender($item, $postingDate))
-            ->filter(fn (array $item) => filled($item['source_url']) && filled($item['title']))
             ->values();
-        $items = $parsedItems
+        $totalFound = (int) ($payload['total_found'] ?? $payload['total'] ?? $parsedItems->count());
+        $totalShown = (int) ($payload['total_shown'] ?? $parsedItems->count());
+        $feedIncomplete = $totalFound > $parsedItems->count() || $totalShown > $parsedItems->count();
+
+        if ($feedIncomplete) {
+            Log::warning('TendersOnTime returned fewer records than reported for the posting date.', [
+                'posting_date' => $postingDate,
+                'total_found' => $totalFound,
+                'total_shown' => $totalShown,
+                'records_received' => $parsedItems->count(),
+            ]);
+        }
+
+        $validItems = $parsedItems
+            ->filter(fn (array $item) => filled($item['source_url']) && filled($item['title']));
+        $countryItems = $validItems
+            ->filter(fn (array $item) => preg_match('/^[A-Z]{2}$/', (string) $item['country_iso']) === 1);
+        $allowedItems = $countryItems
+            ->reject(fn (array $item) => in_array($item['country_iso'], $excludedCountryIsos, true));
+        $matchedItems = $allowedItems
             ->map(fn (array $item) => $this->withMatchedKeywords($item))
+            ->values();
+        $items = $matchedItems
             ->filter(fn (array $item) => $item['matched_keywords'] !== [])
             ->values();
         $filteredOut = $parsedItems->count() - $items->count();
@@ -95,9 +136,20 @@ class TendersOnTimeImportService
         return [
             'posting_date' => $postingDate,
             'endpoint' => $endpoint,
-            'total_found' => (int) ($payload['total_found'] ?? $payload['total'] ?? $items->count()),
-            'total_shown' => (int) ($payload['total_shown'] ?? $items->count()),
+            'total_found' => $totalFound,
+            'total_shown' => $totalShown,
+            'feed_incomplete' => $feedIncomplete,
             'items_parsed' => $parsedItems->count(),
+            'items_invalid' => $parsedItems->count() - $validItems->count(),
+            'items_missing_country' => $validItems->count() - $countryItems->count(),
+            'items_excluded_country' => $countryItems->count() - $allowedItems->count(),
+            'items_unmatched' => $matchedItems->count() - $items->count(),
+            'excluded_country_isos' => $excludedCountryIsos,
+            'rejection_examples' => [
+                'missing_country' => $validItems->diffKeys($countryItems)->take(3)->map(fn (array $item) => $item['title'])->values()->all(),
+                'excluded_country' => $countryItems->diffKeys($allowedItems)->take(3)->map(fn (array $item) => $item['country_iso'] . ' | ' . $item['title'])->values()->all(),
+                'unmatched' => $matchedItems->filter(fn (array $item) => $item['matched_keywords'] === [])->take(3)->map(fn (array $item) => $item['country_iso'] . ' | ' . $item['title'])->values()->all(),
+            ],
             'items_found' => $items->count(),
             'items_filtered_out' => $filteredOut,
             'stored_count' => $stored->count(),
@@ -179,6 +231,7 @@ class TendersOnTimeImportService
             'country_iso' => $countryIso,
             'country_name' => $countryName,
             'title' => $title,
+            'match_text' => $title . ' ' . $description,
             'source_name' => 'TendersOnTime',
             'source_url' => $sourceUrl,
             'publication_date' => $postingDate,
@@ -205,19 +258,10 @@ class TendersOnTimeImportService
 
     private function matchedKeywords(array $item): array
     {
-        $text = Str::lower(Str::ascii(implode(' ', array_filter([
-            $item['title'] ?? null,
-            $item['summary_english'] ?? null,
-            $item['country_name'] ?? null,
-            $item['metadata']['purchaser_name'] ?? null,
-            $item['metadata']['purchaser_country'] ?? null,
-            $item['metadata']['document_type'] ?? null,
-            $item['metadata']['bidding_type'] ?? null,
-            $item['metadata']['cpv'] ?? null,
-        ]))));
+        $text = Str::lower(Str::ascii((string) ($item['match_text'] ?? '')));
 
         return $this->tenderKeywordTerms()
-            ->filter(fn (string $term) => $this->textMatchesTerm($text, $term))
+            ->filter(fn (string $term) => $this->textMatchesTerm($text, $term) && $this->hasRequiredContext($text, $term))
             ->take(10)
             ->values()
             ->all();
@@ -313,11 +357,31 @@ class TendersOnTimeImportService
             return false;
         }
 
-        if (in_array($term, ['erp', 'hris', 'hrms', 'ssas', 'erms', 'ebpc'], true)) {
-            return (bool) preg_match('/(?<![a-z0-9])' . preg_quote($term, '/') . '(?![a-z0-9])/i', $text);
+        return (bool) preg_match('/(?<![a-z0-9])' . preg_quote($term, '/') . '(?![a-z0-9])/i', $text);
+    }
+
+    private function hasRequiredContext(string $text, string $term): bool
+    {
+        return match ($term) {
+            'budgeting' => Str::contains($text, ['software', 'system', 'platform', 'application', 'financial planning', 'budget management']),
+            'performance management' => Str::contains($text, ['employee', 'personnel', 'staff', 'workforce', 'talent', 'human resource', 'hrms', 'hris']),
+            default => true,
+        };
+    }
+
+    private function excludedCountryIsos(?string $override): array
+    {
+        $configured = $override ?? (string) (WorkspaceContext::settingValue('crawler_settings', 'tendersontime_excluded_country_isos') ?? '');
+        $codes = collect(preg_split('/[\s,]+/', strtoupper($configured)) ?: [])
+            ->filter()
+            ->unique()
+            ->values();
+
+        if ($codes->contains(fn (string $code) => preg_match('/^[A-Z]{2}$/', $code) !== 1)) {
+            throw new RuntimeException('TendersOnTime excluded countries must be comma-separated two-letter ISO codes.');
         }
 
-        return Str::contains($text, $term);
+        return $codes->all();
     }
 
     private function inspectTender(array $item, bool $checkDocuments, int $timeoutSeconds): array
@@ -499,7 +563,7 @@ class TendersOnTimeImportService
         $name = (string) ($item['country_name'] ?: $iso ?: 'Unknown');
 
         if ($iso !== '') {
-            return Country::query()->updateOrCreate(
+            return Country::query()->firstOrCreate(
                 ['iso_code' => $iso],
                 ['name' => $name, 'profile_status' => 'draft'],
             );

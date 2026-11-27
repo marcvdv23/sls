@@ -129,6 +129,7 @@
             @csrf
 
             @foreach ($groups as $groupKey => $group)
+                @continue(isset($group['workspace']) && \App\Support\WorkspaceContext::current()?->workspace_key !== $group['workspace'])
                 @php($groupDefinitions = collect($group['keys'] ?? [])->filter(fn ($key) => isset($definitions[$key])))
                 @continue($groupDefinitions->isEmpty())
 
@@ -193,7 +194,8 @@
                                     <textarea id="{{ $inputId }}" name="settings[{{ $key }}]" autocomplete="off">{{ $value }}</textarea>
                                     <p class="muted">Comma-separated HH:MM values, for example <code>02:35,03:05</code>.</p>
                                 @elseif ($definition['value_type'] === 'secret')
-                                    <input id="{{ $inputId }}" type="password" name="settings[{{ $key }}]" value="{{ $value }}" autocomplete="off">
+                                    <input id="{{ $inputId }}" type="password" name="settings[{{ $key }}]" value="" autocomplete="new-password">
+                                    <p class="muted">{{ filled($setting?->setting_value ?? $definition['default']) ? 'Configured. Leave blank to keep it.' : 'No key configured here.' }}</p>
                                 @elseif (str_contains($key, 'endpoint') || str_contains($key, 'scope'))
                                     <textarea id="{{ $inputId }}" name="settings[{{ $key }}]" autocomplete="off">{{ $value }}</textarea>
                                 @else
@@ -209,6 +211,21 @@
                 <button type="submit">Save crawler settings</button>
             </div>
         </form>
+
+        @if (\App\Support\WorkspaceContext::current()?->workspace_key === 'social_security')
+            <section class="panel stack">
+                <div>
+                    <p class="eyebrow">TendersOnTime</p>
+                    <h2>Preview a posting date</h2>
+                </div>
+                <form method="post" action="{{ route('sls.intelligence.tendersOnTimePreview') }}" class="actions">
+                    @csrf
+                    <label for="tendersontime-preview-date">Posting date</label>
+                    <input id="tendersontime-preview-date" type="date" name="date" value="{{ old('date', now()->subDay()->toDateString()) }}" required>
+                    <button type="submit">Preview import (1 API call)</button>
+                </form>
+            </section>
+        @endif
 
         <section class="panel stack recent-runs">
             <div>
