@@ -409,7 +409,7 @@ class TendersOnTimeImportService
             throw new RuntimeException('TendersOnTime excluded countries must be comma-separated two-letter ISO codes.');
         }
 
-        return $codes->all();
+        return $codes->merge(['CN', 'IN'])->unique()->values()->all();
     }
 
     private function inspectTender(array $item, bool $checkDocuments, int $timeoutSeconds): array

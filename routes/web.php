@@ -9697,9 +9697,9 @@ $crawlerSettingDefinitions = fn (): array => [
     ],
     'tendersontime_excluded_country_isos' => [
         'label' => 'TendersOnTime excluded countries',
-        'description' => 'Optional comma-separated two-letter country codes, for example IN, CN. The API still returns these records; SLS skips them before storing.',
+        'description' => 'CN and IN are excluded for now. Add other two-letter country codes here if needed. The API still returns these records; SLS skips them before storing.',
         'value_type' => 'string',
-        'default' => '',
+        'default' => 'CN,IN',
     ],
     'daily_batch_size' => [
         'label' => 'Countries per scheduled news slot',

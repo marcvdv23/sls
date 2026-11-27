@@ -43,4 +43,11 @@ class TendersOnTimeSubjectFilterTest extends TestCase
         $this->assertStringNotContainsString('social security', $text);
         $this->assertStringNotContainsString('nssf', $text);
     }
+
+    public function test_cn_and_in_remain_excluded_with_other_country_overrides(): void
+    {
+        $method = new ReflectionMethod(TendersOnTimeImportService::class, 'excludedCountryIsos');
+
+        $this->assertSame(['GB', 'CN', 'IN'], $method->invoke(new TendersOnTimeImportService, 'GB'));
+    }
 }
