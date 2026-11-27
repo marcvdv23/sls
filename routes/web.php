@@ -5573,6 +5573,9 @@ Route::get('/sls/intelligence/updates/{countryUpdate}/source-page', function (Co
 
     return view('sls.intelligence.source-viewer', [
         'update' => $countryUpdate,
+        'tendersOnTimeRawRecord' => str_contains(strtolower((string) $countryUpdate->source_name), 'tendersontime')
+            ? TendersOnTimeShortlist::query()->where('country_update_id', $countryUpdate->id)->first()?->raw_api_record
+            : null,
         'products' => $orderedProducts(),
         'mappedProductIds' => $countryUpdate->opportunities->pluck('product_id')->filter()->map(fn ($id) => (int) $id)->all(),
         'mappingSelectorMode' => $mappingSelectorMode,
@@ -10152,12 +10155,19 @@ Route::post('/sls/intelligence/tendersontime-shortlist', function (Request $requ
 
     try {
         DB::transaction(function () use ($selected, $importer) {
+            $savedIds = [];
             foreach ($selected as $item) {
-                $importer->shortlist($item, auth()->id());
+                $savedIds[] = $importer->shortlist($item, auth()->id())->id;
+            }
+
+            if (TendersOnTimeShortlist::query()->whereIn('id', $savedIds)->count() !== count(array_unique($savedIds))) {
+                throw new \RuntimeException('The selected tenders were not visible in the current workspace after saving.');
             }
         });
     } catch (\Throwable $exception) {
-        return back()->withErrors(['preview' => $exception->getMessage()]);
+        report($exception);
+
+        return back()->withErrors(['preview' => 'The selected tenders could not be saved. Check the application log, then try again.'])->withInput();
     }
 
     Cache::forget($key);

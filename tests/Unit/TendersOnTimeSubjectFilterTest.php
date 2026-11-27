@@ -64,7 +64,7 @@ class TendersOnTimeSubjectFilterTest extends TestCase
         ], '2026-11-26');
 
         $this->assertSame('Implementation of a new pension platform.', $tender['description']);
-        $this->assertSame('Supplier briefing', $tender['metadata']['raw_api_record']['extra_provider_field']);
+        $this->assertSame('Supplier briefing', $tender['raw_api_record']['extra_provider_field']);
         $this->assertSame('https://example.org/notice.pdf', $tender['source_url']);
     }
 

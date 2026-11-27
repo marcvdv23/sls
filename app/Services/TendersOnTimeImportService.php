@@ -167,6 +167,11 @@ class TendersOnTimeImportService
 
     public function shortlist(array $item, ?int $userId): TendersOnTimeShortlist
     {
+        $rawRecord = $item['raw_api_record'] ?? $item['metadata']['raw_api_record'] ?? null;
+        if (is_array($rawRecord)) {
+            $item = $this->withMatchedKeywords($this->normalizeTender($rawRecord, (string) ($item['publication_date'] ?? now()->toDateString())));
+        }
+
         if (! $this->isHttpUrl((string) ($item['source_url'] ?? '')) || blank($item['title'] ?? null) || ($item['matched_keywords'] ?? []) === []
             || $this->isOutOfScopeTender($item) || in_array($item['country_iso'] ?? '', $this->excludedCountryIsos(null), true)) {
             throw new RuntimeException('This tender is not eligible for the shortlist. Refresh the preview.');
@@ -183,9 +188,9 @@ class TendersOnTimeImportService
             $update = $this->storeTender($item);
         }
 
-        return TendersOnTimeShortlist::query()->firstOrCreate(
+        return TendersOnTimeShortlist::query()->updateOrCreate(
             ['workspace_id' => WorkspaceContext::currentWorkspaceId(), 'country_update_id' => $update->id],
-            ['shortlisted_by_user_id' => $userId]
+            ['shortlisted_by_user_id' => $userId, 'raw_api_record' => $item['raw_api_record'] ?? null]
         );
     }
 
@@ -256,7 +261,6 @@ class TendersOnTimeImportService
             'cpv' => $cpv,
             'notice_document' => $noticeDocument,
             'additional_documents' => $additionalDocuments,
-            'raw_api_record' => $item,
         ];
 
         return [
@@ -265,6 +269,7 @@ class TendersOnTimeImportService
             'country_name' => $countryName,
             'title' => $title,
             'description' => $description,
+            'raw_api_record' => $item,
             'match_text' => $title . ' ' . $description,
             'source_name' => 'TendersOnTime',
             'source_url' => $sourceUrl,
@@ -641,14 +646,8 @@ class TendersOnTimeImportService
     private function ensureTopic(Country $country): CountryTopic
     {
         return CountryTopic::query()->updateOrCreate(
-            [
-                'country_id' => $country->id,
-                'topic_key' => 'tendersontime_tenders',
-            ],
-            [
-                'title' => 'TendersOnTime tender feed',
-                'status' => 'monitoring',
-            ],
+            ['country_id' => $country->id, 'topic' => 'TendersOnTime tender feed'],
+            ['tracking_status' => 'active'],
         );
     }
 

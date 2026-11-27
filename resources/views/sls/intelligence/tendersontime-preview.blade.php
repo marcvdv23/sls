@@ -6,6 +6,7 @@
 
 @section('topbar_actions')
     <a class="button secondary" href="{{ route('sls.intelligence.crawlerSettings') }}#crawler-settings-tendersontime">Crawler Settings</a>
+    <a class="button secondary" href="{{ route('sls.intelligence.tendersOnTimeShortlist') }}">Existing shortlist</a>
 @endsection
 
 @push('head')
@@ -26,6 +27,8 @@
         .tot-preview .tender-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin: 10px 0; }
         .tot-preview .tender-meta span { display: block; color: var(--text-secondary); font-size: 12px; }
         .tot-preview .tender-docs { display: flex; flex-wrap: wrap; gap: 12px; }
+        .tot-preview-savebar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 0; background: var(--bg-secondary); border-bottom: 1px solid var(--border-subtle); }
+        .tot-preview-savebar [role="alert"] { color: #b91c1c; }
         @media (max-width: 700px) { .tot-preview td:first-child { white-space: normal; } }
     </style>
 @endpush
@@ -58,18 +61,23 @@
         </section>
 
         <section class="panel stack">
-            <div class="actions"><h2>Eligible tenders</h2><a class="button secondary" href="{{ route('sls.intelligence.tendersOnTimeShortlist') }}">View shortlist</a></div>
+            <h2>Eligible tenders</h2>
             @if ($result['items_found'] > 0)
-                <form method="post" action="{{ route('sls.intelligence.tendersOnTimeShortlist.store') }}">
+                <form id="tendersontime-shortlist-form" method="post" action="{{ route('sls.intelligence.tendersOnTimeShortlist.store') }}">
                     @csrf
                     <input type="hidden" name="preview_token" value="{{ $previewToken }}">
+                    <div class="tot-preview-savebar">
+                        <button type="submit">Save selected to shortlist</button>
+                        <strong id="tendersontime-selected-count">0 selected</strong>
+                        @if ($errors->any()) <span role="alert">{{ $errors->first() }}</span> @endif
+                    </div>
                 <div class="table-wrap">
                     <table>
                         <thead><tr><th>Select</th><th>Country</th><th>Tender details</th><th>Matched terms</th></tr></thead>
                         <tbody>
                             @foreach ($result['items'] as $item)
                                 <tr>
-                                    <td><input type="checkbox" name="selected[]" value="{{ $loop->index }}" aria-label="Shortlist {{ $item['title'] }}"></td>
+                                    <td><input type="checkbox" name="selected[]" value="{{ $loop->index }}" aria-label="Shortlist {{ $item['title'] }}" @checked(in_array((string) $loop->index, array_map('strval', old('selected', [])), true))></td>
                                     <td>{{ $item['country_iso'] }}</td>
                                     <td>
                                         <details>
@@ -87,11 +95,11 @@
                                                     <a href="{{ $document }}" target="_blank" rel="noopener noreferrer">Document {{ $loop->iteration }}</a>
                                                 @endforeach
                                             </div>
-                                            @if (is_array($meta['raw_api_record'] ?? null))
+                                            @if (is_array($item['raw_api_record'] ?? null))
                                                 <details style="margin-top:10px;">
                                                     <summary>All API fields</summary>
                                                     <dl>
-                                                        @foreach ($meta['raw_api_record'] as $field => $value)
+                                                        @foreach ($item['raw_api_record'] as $field => $value)
                                                             <dt>{{ str_replace('_', ' ', (string) $field) }}</dt>
                                                             <dd>{{ is_scalar($value) || $value === null ? $value : json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) }}</dd>
                                                         @endforeach
@@ -106,7 +114,6 @@
                         </tbody>
                     </table>
                 </div>
-                    <p><button type="submit">Shortlist selected tenders</button></p>
                 </form>
             @else
                 <p class="muted">No tenders passed the current checks for this date.</p>
@@ -131,3 +138,17 @@
         </section>
     </div>
 @endsection
+
+@push('scripts')
+    <script>
+        const shortlistForm = document.getElementById('tendersontime-shortlist-form');
+        const selectedCount = document.getElementById('tendersontime-selected-count');
+        const updateSelectedCount = () => {
+            if (shortlistForm && selectedCount) {
+                selectedCount.textContent = `${shortlistForm.querySelectorAll('input[name="selected[]"]:checked').length} selected`;
+            }
+        };
+        shortlistForm?.addEventListener('change', updateSelectedCount);
+        updateSelectedCount();
+    </script>
+@endpush

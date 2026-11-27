@@ -232,11 +232,12 @@
                         @endforeach
                     </ul>
                 @endif
-                @if (is_array($tendersOnTimeMeta['raw_api_record'] ?? null))
+                @php($rawTenderRecord = $tendersOnTimeRawRecord ?? ($tendersOnTimeMeta['raw_api_record'] ?? null))
+                @if (is_array($rawTenderRecord))
                     <details style="margin-top:12px;">
                         <summary>All API fields</summary>
                         <dl>
-                            @foreach ($tendersOnTimeMeta['raw_api_record'] as $field => $value)
+                            @foreach ($rawTenderRecord as $field => $value)
                                 <dt>{{ str_replace('_', ' ', (string) $field) }}</dt>
                                 <dd>{{ is_scalar($value) || $value === null ? $value : json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) }}</dd>
                             @endforeach

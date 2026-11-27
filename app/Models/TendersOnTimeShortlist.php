@@ -11,7 +11,9 @@ class TendersOnTimeShortlist extends Model
 
     protected $table = 'tenders_on_time_shortlists';
 
-    protected $fillable = ['workspace_id', 'country_update_id', 'shortlisted_by_user_id'];
+    protected $fillable = ['workspace_id', 'country_update_id', 'shortlisted_by_user_id', 'raw_api_record'];
+
+    protected $casts = ['raw_api_record' => 'array'];
 
     public function countryUpdate()
     {
