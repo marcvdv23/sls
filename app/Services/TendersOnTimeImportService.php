@@ -263,13 +263,25 @@ class TendersOnTimeImportService
 
     private function matchedKeywords(array $item): array
     {
-        $text = Str::lower(Str::ascii((string) ($item['match_text'] ?? '')));
+        $text = $this->matchableText((string) ($item['match_text'] ?? ''));
 
         return $this->tenderKeywordTerms()
             ->filter(fn (string $term) => $this->textMatchesTerm($text, $term) && $this->hasRequiredContext($text, $term))
             ->take(10)
             ->values()
             ->all();
+    }
+
+    private function matchableText(string $text): string
+    {
+        $text = Str::lower(Str::ascii($text));
+
+        // Bidder eligibility requirements are not the subject of the procurement.
+        return preg_replace(
+            '/\b(?:social security|nssf|national social security fund)\s+(?:clearance|certificate|compliance|registration number)\b/i',
+            '',
+            $text
+        ) ?? $text;
     }
 
     private function tenderKeywordTerms(): Collection
@@ -378,9 +390,9 @@ class TendersOnTimeImportService
     {
         $title = Str::lower(Str::ascii((string) ($item['title'] ?? '')));
 
-        // Physical goods and facilities work can mention a relevant agency without being a product opportunity.
+        // A relevant agency or compliance phrase does not make unrelated goods or notices a product opportunity.
         return (bool) preg_match(
-            '/\b(?:cleaning|janitorial|housekeeping|catering|landscaping|painting|plumbing|furniture|stationery|office supplies|construction|renovation|refurbishment|repair works?|civil works|road works?|building maintenance|maintenance of (?:buildings?|offices?|premises)|electrical works?|hvac|air conditioning|coal|boiler|vehicles?|medical supplies|security guards?|guarding services|pest control|waste collection)\b/i',
+            '/\b(?:cleaning|janitorial|housekeeping|catering|landscaping|painting|plumbing|furniture|stationery|office supplies|construction|renovation|refurbishment|repair works?|civil works|road works?|building maintenance|maintenance of (?:buildings?|offices?|premises)|electrical works?|hvac|air conditioning|coal|boiler|vehicles?|medical supplies|security guards?|guarding services|pest control|waste collection|power back-?up equipment|ups power|graduate internship|internship programme|bursary scheme)\b|\b(?:provision|procurement|supply) of (?:general |medical |health |motor |property |group )?insurance (?:cover|services|polic(?:y|ies))\b/i',
             $title
         );
     }

@@ -20,6 +20,10 @@ class TendersOnTimeSubjectFilterTest extends TestCase
     public static function tenderTitles(): array
     {
         return [
+            'generic insurance' => ['Provision of Insurance Services', true],
+            'UPS with clearance wording' => ['Supply and installation of APC - UPS power back-up equipment; social security clearance required', true],
+            'internship notice' => ['The Social Security Commission is inviting unemployed graduates to apply for the Graduate Internship Programme', true],
+            'bursary notice' => ['The Social Security Commission Development Fund is offering a bursary scheme for unemployed Namibians', true],
             'cleaning social security offices' => ['Cleaning services for Social Security Administration offices', true],
             'building maintenance' => ['Maintenance of buildings for National Insurance Fund', true],
             'physical goods with keyword' => ['Furniture supply for the Ministry of Social Security', true],
@@ -29,5 +33,14 @@ class TendersOnTimeSubjectFilterTest extends TestCase
             'valid software maintenance' => ['Maintenance of HRMS software for civil service', false],
             'valid risk product' => ['Enterprise risk management software implementation', false],
         ];
+    }
+
+    public function test_social_security_clearance_does_not_match_as_a_tender_subject(): void
+    {
+        $method = new ReflectionMethod(TendersOnTimeImportService::class, 'matchableText');
+        $text = $method->invoke(new TendersOnTimeImportService, 'UPS equipment. Social security clearance and NSSF certificate required.');
+
+        $this->assertStringNotContainsString('social security', $text);
+        $this->assertStringNotContainsString('nssf', $text);
     }
 }
