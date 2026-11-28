@@ -57,6 +57,7 @@
                 <div class="tot-preview-stat"><strong>{{ number_format($result['items_excluded_country']) }}</strong><span>excluded by country</span></div>
                 <div class="tot-preview-stat"><strong>{{ number_format($result['items_unmatched']) }}</strong><span>no subject match</span></div>
                 <div class="tot-preview-stat"><strong>{{ number_format($result['items_out_of_scope']) }}</strong><span>out-of-scope goods or facilities</span></div>
+                <div class="tot-preview-stat"><strong>{{ number_format($result['items_no_product_scope'] ?? 0) }}</strong><span>no software, systems, or consulting scope</span></div>
             </div>
         </section>
 

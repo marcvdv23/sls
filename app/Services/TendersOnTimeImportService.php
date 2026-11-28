@@ -108,8 +108,11 @@ class TendersOnTimeImportService
         $keywordItems = $matchedItems
             ->filter(fn (array $item) => $item['matched_keywords'] !== [])
             ->values();
-        $items = $keywordItems
+        $subjectItems = $keywordItems
             ->reject(fn (array $item) => $this->isOutOfScopeTender($item))
+            ->values();
+        $items = $subjectItems
+            ->filter(fn (array $item) => $this->hasRelevantProductScope($item))
             ->values();
         $filteredOut = $parsedItems->count() - $items->count();
         $rawInspectionItems = $inspectRawLimit > 0
@@ -148,13 +151,15 @@ class TendersOnTimeImportService
             'items_missing_country' => $validItems->count() - $countryItems->count(),
             'items_excluded_country' => $countryItems->count() - $allowedItems->count(),
             'items_unmatched' => $matchedItems->count() - $keywordItems->count(),
-            'items_out_of_scope' => $keywordItems->count() - $items->count(),
+            'items_out_of_scope' => $keywordItems->count() - $subjectItems->count(),
+            'items_no_product_scope' => $subjectItems->count() - $items->count(),
             'excluded_country_isos' => $excludedCountryIsos,
             'rejection_examples' => [
                 'missing_country' => $validItems->diffKeys($countryItems)->take(3)->map(fn (array $item) => $item['title'])->values()->all(),
                 'excluded_country' => $countryItems->diffKeys($allowedItems)->take(3)->map(fn (array $item) => $item['country_iso'] . ' | ' . $item['title'])->values()->all(),
                 'unmatched' => $matchedItems->filter(fn (array $item) => $item['matched_keywords'] === [])->take(3)->map(fn (array $item) => $item['country_iso'] . ' | ' . $item['title'])->values()->all(),
                 'out_of_scope' => $keywordItems->filter(fn (array $item) => $this->isOutOfScopeTender($item))->take(3)->map(fn (array $item) => $item['country_iso'] . ' | ' . $item['title'])->values()->all(),
+                'no_product_scope' => $subjectItems->reject(fn (array $item) => $this->hasRelevantProductScope($item))->take(3)->map(fn (array $item) => $item['country_iso'] . ' | ' . $item['title'])->values()->all(),
             ],
             'items_found' => $items->count(),
             'items_filtered_out' => $filteredOut,
@@ -173,7 +178,8 @@ class TendersOnTimeImportService
         }
 
         if (! $this->isHttpUrl((string) ($item['source_url'] ?? '')) || blank($item['title'] ?? null) || ($item['matched_keywords'] ?? []) === []
-            || $this->isOutOfScopeTender($item) || in_array($item['country_iso'] ?? '', $this->excludedCountryIsos(null), true)) {
+            || $this->isOutOfScopeTender($item) || ! $this->hasRelevantProductScope($item)
+            || in_array($item['country_iso'] ?? '', $this->excludedCountryIsos(null), true)) {
             throw new RuntimeException('This tender is not eligible for the shortlist. Refresh the preview.');
         }
 
@@ -435,7 +441,44 @@ class TendersOnTimeImportService
             $title
         );
 
-        return $physicalGoods || $medicalSupply;
+        $staffRecruitment = (bool) preg_match(
+            '/\b(?:recruitment|hiring|selection|appointment|placement)\s+(?:and\s+selection\s+)?(?:of|for)\b.{0,60}\b(?:staff|personnel|employees?|consultants?|officers?|managers?)\b|\b(?:job vacancies|staffing services|recruitment services)\b/i',
+            $title
+        );
+
+        return $physicalGoods || $medicalSupply || $staffRecruitment;
+    }
+
+    private function hasRelevantProductScope(array $item): bool
+    {
+        $title = Str::lower(Str::ascii((string) ($item['title'] ?? '')));
+        $description = Str::lower(Str::ascii((string) ($item['description'] ?? '')));
+        $domain = '/\b(?:social security|social insurance|national insurance|national provident fund|pension(?:s|er)?|benefits? administration|benefits? management|payroll|human resources?|workforce|recruitment management|talent management|performance management|budget(?:ing| management| planning)|financial management|enterprise risk|risk management|compliance management|time and attendance|leave management|succession planning|career planning)\b/i';
+        $solution = '/\b(?:software|information systems?|management systems?|digital platforms?|online portals?|web applications?|mobile applications?|system implementation|systems integration|automation)\b/i';
+        $namedSystem = '/\b(?:hrms|hris|hrmis|hrims|ssas|erp|ifmis|fmis|erms|grc)\b|\b(?:human resources? information system|enterprise resource planning|(?:social security|social insurance|national insurance|national provident fund|pension(?:s|er)?|payroll|benefits? administration|budget(?:ing| management)|risk management) (?:administration |management )?systems?)\b/i';
+        $consulting = '/\b(?:consultancy|consulting|technical assistance|advisory services|systems? design|feasibility study)\b/i';
+
+        if (preg_match($namedSystem, $title)) {
+            return true;
+        }
+
+        if (preg_match($solution, $title) && preg_match($domain, $title)) {
+            return true;
+        }
+
+        $specificDescription = '/\b(?:social security administration|social insurance administration|pension administration|pension payroll|benefits? administration|human resources? management|budget management|enterprise risk management)\b/i';
+
+        if (preg_match($consulting, $title)
+            && preg_match('/\b(?:social security|social insurance|pension(?:s|er)?|benefits? administration|human resources?|budget(?:ing| management)|risk management)\s+(?:administration|reform|moderni[sz]ation|digital transformation|system|policy)\b/i', $title)) {
+            return true;
+        }
+
+        if (! preg_match($specificDescription, $description)) {
+            return false;
+        }
+
+        return (bool) (preg_match($consulting, $title)
+            || (preg_match($solution, $title) && preg_match('/\b(?:software|systems?|platforms?|applications?|portals?)\b/i', $description)));
     }
 
     private function isHttpUrl(string $url): bool

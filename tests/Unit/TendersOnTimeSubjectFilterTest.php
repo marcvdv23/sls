@@ -31,11 +31,44 @@ class TendersOnTimeSubjectFilterTest extends TestCase
             'drug for medical use' => ['Supply of the Drug for Medical Use Temozolomide for the Benefit of Citizens', true],
             'medicinal products' => ['Supply of Medicinal Product(s) for Medical Use for the Benefit of Citizens', true],
             'wheelchairs' => ['Supply of Manually Driven Wheelchairs with Additional Fixation for Disabled Children for the Purpose of their Social Security', true],
+            'staff recruitment with HRMS mention' => ['Recruitment of HRMS Manager for Social Security Office', true],
             'valid pension system' => ['Implementation of pension administration system', false],
             'valid medical benefits software' => ['Implementation of medical benefits administration software', false],
+            'valid recruitment product' => ['Recruitment management software for the civil service', false],
             'valid payroll services' => ['Pension payroll processing services', false],
             'valid software maintenance' => ['Maintenance of HRMS software for civil service', false],
             'valid risk product' => ['Enterprise risk management software implementation', false],
+        ];
+    }
+
+    #[DataProvider('productScopeExamples')]
+    public function test_preview_requires_a_relevant_product_or_consulting_scope(string $title, string $description, bool $expected): void
+    {
+        $method = new ReflectionMethod(TendersOnTimeImportService::class, 'hasRelevantProductScope');
+
+        $this->assertSame($expected, $method->invoke(new TendersOnTimeImportService, [
+            'title' => $title,
+            'description' => $description,
+        ]));
+    }
+
+    public static function productScopeExamples(): array
+    {
+        return [
+            'earthworks for social security buyer' => ['Call for Market Dialogue: Earthworks', 'Mexican Institute of Social Security', false],
+            'diesel for medical units' => ['Contracting of the Supply Service of Low Sulfur Industrial Diesel to Medical Units of the Mexican Institute of Social Security', '', false],
+            'patient transfer' => ['Transfer of Patients in Intensive Care Medical Care Ambulance', 'Social security purchaser', false],
+            'clinical laboratory' => ['Comprehensive Medical Service of Clinical Laboratory Studies, Year 2027', 'Mexican Institute of Social Security', false],
+            'recruitment services' => ['Recruitment of staff for social security offices', '', false],
+            'named HRMS system' => ['Implementation of HRMS', '', true],
+            'pension system' => ['Procurement of Pension Management System', '', true],
+            'national insurance system' => ['Implementation of National Insurance System', '', true],
+            'budgeting software' => ['Budgeting software implementation', '', true],
+            'recruitment management software' => ['Recruitment management software', '', true],
+            'consulting on pension administration' => ['Consultancy for pension administration reform', '', true],
+            'generic consulting with specific description' => ['Technical assistance', 'Design of a social security administration system', true],
+            'generic software with specific description' => ['Software development services', 'Implementation of a pension administration system', true],
+            'hospital software for social security buyer' => ['Hospital software implementation', 'Mexican Institute of Social Security', false],
         ];
     }
 

@@ -970,6 +970,7 @@ Artisan::command('sls:tendersontime-import {--workspace=2interact : Workspace ke
     $this->line('Excluded by country: ' . ($result['items_excluded_country'] ?? 0));
     $this->line('No matching tender subject keyword: ' . ($result['items_unmatched'] ?? 0));
     $this->line('Out-of-scope goods or facilities work: ' . ($result['items_out_of_scope'] ?? 0));
+    $this->line('No software, systems, or relevant consulting scope: ' . ($result['items_no_product_scope'] ?? 0));
     $this->line('Excluded country codes: ' . (($result['excluded_country_isos'] ?? []) === [] ? 'none' : implode(', ', $result['excluded_country_isos'])));
     $this->line('Items eligible after 2Interact subject filters: ' . $result['items_found']);
     $this->line('Items skipped before storage: ' . ($result['items_filtered_out'] ?? 0));
