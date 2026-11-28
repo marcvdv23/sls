@@ -28,7 +28,11 @@ class TendersOnTimeSubjectFilterTest extends TestCase
             'building maintenance' => ['Maintenance of buildings for National Insurance Fund', true],
             'physical goods with keyword' => ['Furniture supply for the Ministry of Social Security', true],
             'civil works with budget keyword' => ['General Budget Work - road improvements', true],
+            'drug for medical use' => ['Supply of the Drug for Medical Use Temozolomide for the Benefit of Citizens', true],
+            'medicinal products' => ['Supply of Medicinal Product(s) for Medical Use for the Benefit of Citizens', true],
+            'wheelchairs' => ['Supply of Manually Driven Wheelchairs with Additional Fixation for Disabled Children for the Purpose of their Social Security', true],
             'valid pension system' => ['Implementation of pension administration system', false],
+            'valid medical benefits software' => ['Implementation of medical benefits administration software', false],
             'valid payroll services' => ['Pension payroll processing services', false],
             'valid software maintenance' => ['Maintenance of HRMS software for civil service', false],
             'valid risk product' => ['Enterprise risk management software implementation', false],
@@ -44,11 +48,11 @@ class TendersOnTimeSubjectFilterTest extends TestCase
         $this->assertStringNotContainsString('nssf', $text);
     }
 
-    public function test_cn_and_in_remain_excluded_with_other_country_overrides(): void
+    public function test_cn_in_and_ru_remain_excluded_with_other_country_overrides(): void
     {
         $method = new ReflectionMethod(TendersOnTimeImportService::class, 'excludedCountryIsos');
 
-        $this->assertSame(['GB', 'CN', 'IN'], $method->invoke(new TendersOnTimeImportService, 'GB'));
+        $this->assertSame(['GB', 'CN', 'IN', 'RU'], $method->invoke(new TendersOnTimeImportService, 'GB'));
     }
 
     public function test_preview_and_saved_metadata_retain_the_tender_description_and_raw_fields(): void

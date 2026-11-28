@@ -425,10 +425,17 @@ class TendersOnTimeImportService
         $title = Str::lower(Str::ascii((string) ($item['title'] ?? '')));
 
         // A relevant agency or compliance phrase does not make unrelated goods or notices a product opportunity.
-        return (bool) preg_match(
+        $physicalGoods = (bool) preg_match(
             '/\b(?:cleaning|janitorial|housekeeping|catering|landscaping|painting|plumbing|furniture|stationery|office supplies|construction|renovation|refurbishment|repair works?|civil works|road works?|building maintenance|maintenance of (?:buildings?|offices?|premises)|electrical works?|hvac|air conditioning|coal|boiler|vehicles?|medical supplies|security guards?|guarding services|pest control|waste collection|power back-?up equipment|ups power|graduate internship|internship programme|bursary scheme)\b|\b(?:provision|procurement|supply) of (?:general |medical |health |motor |property |group )?insurance (?:cover|services|polic(?:y|ies))\b/i',
             $title
         );
+
+        $medicalSupply = (bool) preg_match(
+            '/\b(?:supply|purchase|procurement|delivery)\s+of\b.*\b(?:drugs? for medical use|(?:medicinal|medical) product(?:s|\(s\))?|medical consumables|pharmaceuticals?|wheelchairs?|medical devices?|medical equipment|medicines?)(?![a-z0-9])/i',
+            $title
+        );
+
+        return $physicalGoods || $medicalSupply;
     }
 
     private function isHttpUrl(string $url): bool
@@ -449,7 +456,7 @@ class TendersOnTimeImportService
             throw new RuntimeException('TendersOnTime excluded countries must be comma-separated two-letter ISO codes.');
         }
 
-        return $codes->merge(['CN', 'IN'])->unique()->values()->all();
+        return $codes->merge(['CN', 'IN', 'RU'])->unique()->values()->all();
     }
 
     private function inspectTender(array $item, bool $checkDocuments, int $timeoutSeconds): array
