@@ -42,6 +42,9 @@
                     'can_configure',
                 ])->contains(fn ($column) => (bool) $permission->{$column}));
     @endphp
+    @if (($focus ?? 'all') !== 'legislation' && \App\Support\WorkspaceContext::current()?->workspace_key === 'social_security' && ! $reviewBasicOnly)
+        <a class="button" href="{{ route('sls.intelligence.tendersOnTimeDesk') }}">TendersOnTime</a>
+    @endif
     @unless ($reviewBasicOnly)
         <a class="button" href="{{ route('sls.intelligence.stories.create') }}">Add story</a>
         <a class="button secondary" href="{{ route('sls.intelligence.world', ['focus' => $focus === 'all' ? 'social_security' : $focus, 'region' => $region === 'all' ? null : $region]) }}">Map</a>

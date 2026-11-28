@@ -10100,6 +10100,15 @@ Route::post('/sls/intelligence/crawler-settings', function (Request $request) us
     return back()->with('status', 'Crawler settings saved. The scheduler will pick up these settings on its next minute tick.');
 })->name('sls.intelligence.crawlerSettings.update');
 
+Route::get('/sls/intelligence/tendersontime', function () {
+    abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
+
+    return view('sls.intelligence.tendersontime-desk', [
+        'shortlistCount' => TendersOnTimeShortlist::query()->count(),
+        'recentShortlist' => TendersOnTimeShortlist::query()->with('countryUpdate.country')->latest()->limit(10)->get(),
+    ]);
+})->name('sls.intelligence.tendersOnTimeDesk');
+
 Route::post('/sls/intelligence/tendersontime-preview', function (Request $request, TendersOnTimeImportService $importer) {
     abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
 
@@ -10124,7 +10133,7 @@ Route::get('/sls/intelligence/tendersontime-preview/{token}', function (string $
 
     $result = Cache::get('tendersontime-preview:' . WorkspaceContext::currentWorkspaceId() . ':' . auth()->id() . ':' . $token);
     if (! is_array($result)) {
-        return redirect()->route('sls.intelligence.crawlerSettings')->withErrors(['preview' => 'The preview expired. Fetch the posting date again.']);
+        return redirect()->route('sls.intelligence.tendersOnTimeDesk')->withErrors(['preview' => 'The preview expired. Fetch the posting date again.']);
     }
 
     return view('sls.intelligence.tendersontime-preview', ['result' => $result, 'previewToken' => $token]);
@@ -10142,7 +10151,7 @@ Route::post('/sls/intelligence/tendersontime-shortlist', function (Request $requ
     $items = Cache::get($key)['items'] ?? null;
 
     if (! is_array($items)) {
-        return redirect()->route('sls.intelligence.crawlerSettings')->withErrors(['preview' => 'The preview expired. Fetch the posting date again.']);
+        return redirect()->route('sls.intelligence.tendersOnTimeDesk')->withErrors(['preview' => 'The preview expired. Fetch the posting date again.']);
     }
 
     $selected = collect($data['selected'])->map(function ($index) use ($items) {

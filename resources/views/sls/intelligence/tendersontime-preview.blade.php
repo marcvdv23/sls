@@ -5,7 +5,7 @@
 @section('page_title', 'TendersOnTime Preview')
 
 @section('topbar_actions')
-    <a class="button secondary" href="{{ route('sls.intelligence.crawlerSettings') }}#crawler-settings-tendersontime">Crawler Settings</a>
+    <a class="button secondary" href="{{ route('sls.intelligence.tendersOnTimeDesk') }}">TendersOnTime desk</a>
     <a class="button secondary" href="{{ route('sls.intelligence.tendersOnTimeShortlist') }}">Existing shortlist</a>
 @endsection
 
