@@ -10139,6 +10139,42 @@ Route::get('/sls/intelligence/tendersontime-preview/{token}', function (string $
     return view('sls.intelligence.tendersontime-preview', ['result' => $result, 'previewToken' => $token]);
 })->name('sls.intelligence.tendersOnTimePreview.show');
 
+Route::post('/sls/intelligence/tendersontime-preview/{token}/include-excluded', function (Request $request, string $token) {
+    abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
+
+    $data = $request->validate([
+        'excluded_index' => ['required', 'integer', 'min:0'],
+        'candidate_id' => ['required', 'string', 'size:64'],
+    ]);
+    $key = 'tendersontime-preview:' . WorkspaceContext::currentWorkspaceId() . ':' . auth()->id() . ':' . $token;
+    $result = Cache::get($key);
+    if (! is_array($result)) {
+        return redirect()->route('sls.intelligence.tendersOnTimeDesk')->withErrors(['preview' => 'The preview expired. Fetch the posting date again.']);
+    }
+
+    $index = (int) $data['excluded_index'];
+    $item = $result['excluded_items'][$index] ?? null;
+    $candidateId = is_array($item)
+        ? hash('sha256', $item['country_iso'] . '|' . $item['external_id'] . '|' . $item['source_url'])
+        : '';
+    abort_unless($item && hash_equals($candidateId, $data['candidate_id']), 422, 'This tender is no longer in the excluded list. Refresh the preview.');
+
+    $item['country_override'] = true;
+    array_unshift($result['items'], $item);
+    array_splice($result['excluded_items'], $index, 1);
+    $result['items_found'] = count($result['items']);
+    $result['items_excluded_country'] = max(0, $result['items_excluded_country'] - 1);
+    $result['items_filtered_out'] = max(0, $result['items_filtered_out'] - 1);
+    $result['rejection_examples']['excluded_country'] = array_values(array_filter(
+        $result['rejection_examples']['excluded_country'] ?? [],
+        fn (string $example) => $example !== $item['country_iso'] . ' | ' . $item['title']
+    ));
+    Cache::put($key, $result, now()->addHours(2));
+
+    return redirect()->route('sls.intelligence.tendersOnTimePreview.show', $token)
+        ->with('status', 'Tender moved to the preview. Select it there to save it to the shortlist.');
+})->name('sls.intelligence.tendersOnTimePreview.includeExcluded');
+
 Route::post('/sls/intelligence/tendersontime-shortlist', function (Request $request, TendersOnTimeImportService $importer) {
     abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
 
@@ -10166,7 +10202,7 @@ Route::post('/sls/intelligence/tendersontime-shortlist', function (Request $requ
         DB::transaction(function () use ($selected, $importer) {
             $savedIds = [];
             foreach ($selected as $item) {
-                $savedIds[] = $importer->shortlist($item, auth()->id())->id;
+                $savedIds[] = $importer->shortlist($item, auth()->id(), ($item['country_override'] ?? false) === true)->id;
             }
 
             if (TendersOnTimeShortlist::query()->whereIn('id', $savedIds)->count() !== count(array_unique($savedIds))) {

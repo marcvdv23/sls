@@ -114,6 +114,14 @@ class TendersOnTimeImportService
         $items = $subjectItems
             ->filter(fn (array $item) => $this->hasRelevantProductScope($item))
             ->values();
+        $excludedItems = $dryRun
+            ? $countryItems->diffKeys($allowedItems)
+                ->map(fn (array $item) => $this->withMatchedKeywords($item))
+                ->filter(fn (array $item) => $item['matched_keywords'] !== []
+                    && ! $this->isOutOfScopeTender($item)
+                    && $this->hasRelevantProductScope($item))
+                ->values()
+            : collect();
         $filteredOut = $parsedItems->count() - $items->count();
         $rawInspectionItems = $inspectRawLimit > 0
             ? $parsedItems
@@ -166,11 +174,12 @@ class TendersOnTimeImportService
             'stored_count' => $stored->count(),
             'errors' => $errors,
             'items' => $items->all(),
+            'excluded_items' => $excludedItems->all(),
             'raw_inspection_items' => $rawInspectionItems,
         ];
     }
 
-    public function shortlist(array $item, ?int $userId): TendersOnTimeShortlist
+    public function shortlist(array $item, ?int $userId, bool $allowExcludedCountry = false): TendersOnTimeShortlist
     {
         $rawRecord = $item['raw_api_record'] ?? $item['metadata']['raw_api_record'] ?? null;
         if (is_array($rawRecord)) {
@@ -179,7 +188,7 @@ class TendersOnTimeImportService
 
         if (! $this->isHttpUrl((string) ($item['source_url'] ?? '')) || blank($item['title'] ?? null) || ($item['matched_keywords'] ?? []) === []
             || $this->isOutOfScopeTender($item) || ! $this->hasRelevantProductScope($item)
-            || in_array($item['country_iso'] ?? '', $this->excludedCountryIsos(null), true)) {
+            || (! $allowExcludedCountry && in_array($item['country_iso'] ?? '', $this->excludedCountryIsos(null), true))) {
             throw new RuntimeException('This tender is not eligible for the shortlist. Refresh the preview.');
         }
 
@@ -348,6 +357,7 @@ class TendersOnTimeImportService
 
         $mustInclude = [
             'national provident fund',
+            'provident fund',
             'national insurance',
             'social security',
             'social security administration',
@@ -462,9 +472,9 @@ class TendersOnTimeImportService
     {
         $title = Str::lower(Str::ascii((string) ($item['title'] ?? '')));
         $description = Str::lower(Str::ascii((string) ($item['description'] ?? '')));
-        $domain = '/\b(?:social security|social insurance|national insurance|national provident fund|pension(?:s|er)?|benefit(?!\s+of\b)s?|payroll|human resources?|workforce|recruitment management|applicant tracking|talent management|performance management|competenc(?:y|ies) management|learning management|training management|training|budget(?:ing| management| planning)|financial management|enterprise risk|risk management|compliance management|time (?:and|&) attendance|time management|time tracking|attendance management|absence management|leave management|leave tracking|succession planning|career planning)\b/i';
+        $domain = '/\b(?:social security|social insurance|national insurance|provident fund|pension(?:s|er)?|benefit(?!\s+of\b)s?|payroll|human resources?|workforce|recruitment management|applicant tracking|talent management|performance management|competenc(?:y|ies) management|learning management|training management|training|budget(?:ing| management| planning)|financial management|enterprise risk|risk management|compliance management|time (?:and|&) attendance|time management|time tracking|attendance management|absence management|leave management|leave tracking|succession planning|career planning)\b/i';
         $solution = '/\b(?:software|information systems?|management systems?|digital platforms?|online portals?|web applications?|mobile applications?|system implementation|systems integration|automation)\b/i';
-        $namedSystem = '/\b(?:hrms|hris|hrmis|hrims|ssas|erp|ifmis|fmis|erms|grc)\b|\b(?:human resources? information system|enterprise resource planning|(?:social security|social insurance|national insurance|national provident fund|pension(?:s|er)?|payroll|benefits?|benefit payment|time (?:and|&) attendance|leave(?: tracking)?|training|learning|competenc(?:y|ies)|budget(?:ing| management)|risk management) (?:administration |management )?systems?)\b/i';
+        $namedSystem = '/\b(?:hrms|hris|hrmis|hrims|ssas|erp|ifmis|fmis|erms|grc)\b|\b(?:human resources? information system|enterprise resource planning|(?:social security|social insurance|national insurance|provident fund|pension(?:s|er)?|payroll|benefits?|benefit payment|time (?:and|&) attendance|leave(?: tracking)?|training|learning|competenc(?:y|ies)|budget(?:ing| management)|risk management) (?:administration |management )?systems?)\b/i';
         $consulting = '/\b(?:consultancy|consulting|technical assistance|advisory services|systems? design|feasibility study)\b/i';
 
         if (preg_match($namedSystem, $title)) {
@@ -475,10 +485,10 @@ class TendersOnTimeImportService
             return true;
         }
 
-        $specificDescription = '/\b(?:social security administration|social insurance administration|pension administration|pension payroll|benefits? administration|benefits? management|payroll management|human resources? management|time (?:and|&) attendance|time tracking|attendance management|absence management|leave management|learning management|training management|performance management|competenc(?:y|ies) management|budget management|enterprise risk management|risk management)\b/i';
+        $specificDescription = '/\b(?:social security administration|social insurance administration|provident fund|pension administration|pension payroll|benefits? administration|benefits? management|payroll management|human resources? management|time (?:and|&) attendance|time tracking|attendance management|absence management|leave management|learning management|training management|performance management|competenc(?:y|ies) management|budget management|enterprise risk management|risk management)\b/i';
 
         if (preg_match($consulting, $title)
-            && preg_match('/\b(?:social security|social insurance|pension(?:s|er)?|benefits? administration|human resources?|budget(?:ing| management)|risk management)\s+(?:administration|reform|moderni[sz]ation|digital transformation|system|policy)\b/i', $title)) {
+            && preg_match('/\b(?:social security|social insurance|provident fund|pension(?:s|er)?|benefits? administration|human resources?|budget(?:ing| management)|risk management)\s+(?:administration|reform|moderni[sz]ation|digital transformation|system|policy)\b/i', $title)) {
             return true;
         }
 

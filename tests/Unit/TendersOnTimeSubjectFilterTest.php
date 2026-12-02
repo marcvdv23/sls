@@ -63,6 +63,9 @@ class TendersOnTimeSubjectFilterTest extends TestCase
             'named HRMS system' => ['Implementation of HRMS', '', true],
             'pension system' => ['Procurement of Pension Management System', '', true],
             'national insurance system' => ['Implementation of National Insurance System', '', true],
+            'general provident fund system' => ['Centralized General Provident Fund Management System Software', '', true],
+            'national provident fund system' => ['National Provident Fund Management System Software', '', true],
+            'provident fund in description' => ['Software development services', 'Implementation of a general provident fund management system', true],
             'budgeting software' => ['Budgeting software implementation', '', true],
             'recruitment management software' => ['Recruitment management software', '', true],
             'consulting on pension administration' => ['Consultancy for pension administration reform', '', true],
@@ -97,6 +100,15 @@ class TendersOnTimeSubjectFilterTest extends TestCase
 
         $this->assertStringNotContainsString('social security', $text);
         $this->assertStringNotContainsString('nssf', $text);
+    }
+
+    public function test_provident_fund_matches_without_a_national_modifier(): void
+    {
+        $method = new ReflectionMethod(TendersOnTimeImportService::class, 'textMatchesTerm');
+        $service = new TendersOnTimeImportService;
+
+        $this->assertTrue($method->invoke($service, 'centralized general provident fund management system software', 'provident fund'));
+        $this->assertTrue($method->invoke($service, 'national provident fund management system software', 'provident fund'));
     }
 
     public function test_cn_in_and_ru_remain_excluded_with_other_country_overrides(): void

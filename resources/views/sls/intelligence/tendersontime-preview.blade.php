@@ -79,7 +79,7 @@
                             @foreach ($result['items'] as $item)
                                 <tr>
                                     <td><input type="checkbox" name="selected[]" value="{{ $loop->index }}" aria-label="Shortlist {{ $item['title'] }}" @checked(in_array((string) $loop->index, array_map('strval', old('selected', [])), true))></td>
-                                    <td>{{ $item['country_iso'] }}</td>
+                                    <td>{{ $item['country_iso'] }}@if ($item['country_override'] ?? false)<br><small>Country override</small>@endif</td>
                                     <td>
                                         <details>
                                             <summary>{{ $item['title'] }}</summary>
@@ -121,10 +121,50 @@
             @endif
         </section>
 
+        @if (($result['excluded_items'] ?? []) !== [])
+            <section class="panel stack">
+                <div>
+                    <h2>Relevant tenders from excluded countries</h2>
+                    <p class="muted">These pass the subject checks but are excluded by country. Moving one to the preview does not save it or change the country exclusion.</p>
+                </div>
+                <label for="tendersontime-excluded-search">Find a tender</label>
+                <input id="tendersontime-excluded-search" type="search" placeholder="Search title or country">
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>Country</th><th>Tender details</th><th>Matched terms</th><th>Action</th></tr></thead>
+                        <tbody>
+                            @foreach ($result['excluded_items'] as $item)
+                                <tr data-excluded-row>
+                                    <td>{{ $item['country_iso'] }}</td>
+                                    <td>
+                                        <details>
+                                            <summary>{{ $item['title'] }}</summary>
+                                            @if (filled($item['description'] ?? null)) <p>{{ $item['description'] }}</p> @endif
+                                            @if (filled($item['source_url'] ?? null)) <a href="{{ $item['source_url'] }}" target="_blank" rel="noopener noreferrer">Open source</a> @endif
+                                        </details>
+                                    </td>
+                                    <td>{{ implode(', ', $item['matched_keywords']) }}</td>
+                                    <td>
+                                        <form method="post" action="{{ route('sls.intelligence.tendersOnTimePreview.includeExcluded', $previewToken) }}">
+                                            @csrf
+                                            <input type="hidden" name="excluded_index" value="{{ $loop->index }}">
+                                            <input type="hidden" name="candidate_id" value="{{ hash('sha256', $item['country_iso'] . '|' . $item['external_id'] . '|' . $item['source_url']) }}">
+                                            <button type="submit" class="button secondary">Move to preview</button>
+                                        </form>
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        @endif
+
         <section class="panel stack">
             <h2>Skipped examples</h2>
             <div class="tot-preview-rejections">
                 @foreach (($result['rejection_examples'] ?? []) as $reason => $titles)
+                    @continue($reason === 'excluded_country')
                     @continue($titles === [])
                     <div>
                         <strong>{{ ucfirst(str_replace('_', ' ', $reason)) }}</strong>
@@ -151,5 +191,13 @@
         };
         shortlistForm?.addEventListener('change', updateSelectedCount);
         updateSelectedCount();
+
+        const excludedSearch = document.getElementById('tendersontime-excluded-search');
+        excludedSearch?.addEventListener('input', () => {
+            const query = excludedSearch.value.trim().toLowerCase();
+            document.querySelectorAll('[data-excluded-row]').forEach((row) => {
+                row.style.display = row.textContent.toLowerCase().includes(query) ? '' : 'none';
+            });
+        });
     </script>
 @endpush
