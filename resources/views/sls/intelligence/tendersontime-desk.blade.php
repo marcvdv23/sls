@@ -15,9 +15,9 @@
         .tot-desk .preview-form { display:flex; flex-wrap:wrap; align-items:end; gap:10px; }
         .tot-desk .preview-form label { display:grid; gap:5px; font-weight:700; color:var(--text-secondary); }
         .tot-desk .preview-form input { min-width:180px; }
-        .tot-desk td { vertical-align:top; }
-        .tot-desk td:first-child { white-space:nowrap; }
-        .tot-desk td:nth-child(2) { min-width:240px; }
+        .tot-desk-table { width:100%; min-width:720px; table-layout:fixed; }
+        .tot-desk-table th, .tot-desk-table td { padding:8px 10px; line-height:1.25; vertical-align:middle; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .tot-desk-title { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
     </style>
 @endpush
 
@@ -41,7 +41,7 @@
             <p class="muted">Each preview uses one TendersOnTime API call. Nothing is saved until you select and shortlist tenders.</p>
         </section>
 
-        <section class="panel stack">
+        <section class="stack">
             <div class="actions" style="justify-content:space-between;">
                 <h2>Recently shortlisted</h2>
                 <a class="button secondary" href="{{ route('sls.intelligence.tendersOnTimeShortlist') }}">View all {{ number_format($shortlistCount) }}</a>
@@ -50,16 +50,17 @@
                 <p class="muted">No tenders shortlisted yet.</p>
             @else
                 <div class="table-wrap">
-                    <table>
+                    <table class="data-table tot-desk-table">
+                        <colgroup><col style="width:130px"><col><col style="width:110px"><col style="width:80px"></colgroup>
                         <thead><tr><th>Country</th><th>Tender</th><th>Posted</th><th>Details</th></tr></thead>
                         <tbody>
                             @foreach ($recentShortlist as $entry)
                                 @php($update = $entry->countryUpdate)
                                 <tr>
-                                    <td>{{ $update?->country?->name ?? 'Unknown' }}</td>
-                                    <td>{{ $update?->title }}</td>
+                                    <td title="{{ $update?->country?->name ?? 'Unknown' }}">{{ $update?->country?->name ?? 'Unknown' }}</td>
+                                    <td>@if ($update)<a class="tot-desk-title" href="{{ route('sls.intelligence.updates.sourcePage', $update) }}" title="{{ $update->title }}">{{ $update->title }}</a>@endif</td>
                                     <td>{{ $update?->publication_date?->toDateString() }}</td>
-                                    <td>@if ($update)<a href="{{ route('sls.intelligence.updates.sourcePage', $update) }}">Open details</a>@endif</td>
+                                    <td>@if ($update)<a href="{{ route('sls.intelligence.updates.sourcePage', $update) }}">Details</a>@endif</td>
                                 </tr>
                             @endforeach
                         </tbody>
