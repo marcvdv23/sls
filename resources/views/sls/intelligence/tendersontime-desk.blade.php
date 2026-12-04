@@ -42,6 +42,21 @@
             <p class="muted">Each preview uses one TendersOnTime API call. Nothing is saved until you select and shortlist tenders.</p>
         </section>
 
+        <section class="panel stack">
+            <div>
+                <p class="eyebrow">Email alerts</p>
+                <h2>Quick review from TendersOnTime files</h2>
+            </div>
+            <form method="post" action="{{ route('sls.intelligence.tendersOnTimeEmailAlert.upload') }}" enctype="multipart/form-data" class="preview-form">
+                @csrf
+                <label for="tendersontime-alert-files">Excel alerts
+                    <input id="tendersontime-alert-files" type="file" name="files[]" accept=".xlsx" multiple required>
+                </label>
+                <button type="submit">Review files</button>
+            </form>
+            <p class="muted">Up to 10 files. Russia, India, China, Ecuador, previously reviewed IDs, and tenders already in SLS are skipped. Only your shortlist is retained.</p>
+        </section>
+
         <section class="stack">
             <div class="actions" style="justify-content:space-between;">
                 <h2>Recently shortlisted</h2>
@@ -57,11 +72,11 @@
                         <tbody>
                             @foreach ($recentShortlist as $entry)
                                 @php($update = $entry->countryUpdate)
-                                <tr>
+                                <tr id="tender-{{ $update?->id }}">
                                     <td title="{{ $update?->country?->name ?? 'Unknown' }}">{{ $update?->country?->name ?? 'Unknown' }}</td>
-                                    <td>@if ($update)<a class="tot-desk-title" href="{{ route('sls.intelligence.updates.sourcePage', $update) }}" title="{{ $update->title }}">{{ $update->title }}</a>@endif</td>
+                                    <td>@if ($update)<a class="tot-desk-title" href="{{ route('sls.intelligence.updates.sourcePage', ['countryUpdate' => $update, 'return_to' => request()->getRequestUri() . '#tender-' . $update->id]) }}" title="{{ $update->title }}">{{ $update->title }}</a>@endif</td>
                                     <td>{{ $update?->publication_date?->toDateString() }}</td>
-                                    <td>@if ($update)<a href="{{ route('sls.intelligence.updates.sourcePage', $update) }}">Details</a>@endif</td>
+                                    <td>@if ($update)<a href="{{ route('sls.intelligence.updates.sourcePage', ['countryUpdate' => $update, 'return_to' => request()->getRequestUri() . '#tender-' . $update->id]) }}">Details</a>@endif</td>
                                 </tr>
                             @endforeach
                         </tbody>

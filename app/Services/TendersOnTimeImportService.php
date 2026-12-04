@@ -179,16 +179,17 @@ class TendersOnTimeImportService
         ];
     }
 
-    public function shortlist(array $item, ?int $userId, bool $allowExcludedCountry = false): TendersOnTimeShortlist
+    public function shortlist(array $item, ?int $userId, bool $allowExcludedCountry = false, bool $manualAlert = false): TendersOnTimeShortlist
     {
         $rawRecord = $item['raw_api_record'] ?? $item['metadata']['raw_api_record'] ?? null;
         if (is_array($rawRecord)) {
             $item = $this->withMatchedKeywords($this->normalizeTender($rawRecord, (string) ($item['publication_date'] ?? now()->toDateString())));
         }
 
-        if (! $this->isHttpUrl((string) ($item['source_url'] ?? '')) || blank($item['title'] ?? null) || ($item['matched_keywords'] ?? []) === []
-            || $this->isOutOfScopeTender($item) || ! $this->hasRelevantProductScope($item)
-            || (! $allowExcludedCountry && in_array($item['country_iso'] ?? '', $this->excludedCountryIsos(null), true))) {
+        if (! $this->isHttpUrl((string) ($item['source_url'] ?? '')) || blank($item['title'] ?? null)
+            || (! $manualAlert && (($item['matched_keywords'] ?? []) === [] || $this->isOutOfScopeTender($item) || ! $this->hasRelevantProductScope($item)))
+            || ($manualAlert && in_array($item['country_iso'] ?? '', ['RU', 'IN', 'CN', 'EC'], true))
+            || (! $manualAlert && ! $allowExcludedCountry && in_array($item['country_iso'] ?? '', $this->excludedCountryIsos(null), true))) {
             throw new RuntimeException('This tender is not eligible for the shortlist. Refresh the preview.');
         }
 
@@ -210,6 +211,32 @@ class TendersOnTimeImportService
         app(TendersOnTimePurchaserService::class)->link($shortlist);
 
         return $shortlist;
+    }
+
+    public function normalizeEmailAlert(array $row, string $countryIso): array
+    {
+        $documents = array_values(array_filter(array_map('trim', explode(',', (string) ($row['Additional_Documents'] ?? '')))));
+        $raw = [
+            'tot_id' => $row['TOT_ID'] ?? '',
+            'title' => $row['Summary'] ?? '',
+            'description' => $row['Description'] ?? '',
+            'country_iso' => $countryIso,
+            'country' => $row['Country'] ?? '',
+            'purchaser_name' => $row['Purchaser_Name'] ?? '',
+            'purchaser_address' => $row['Purchaser_Address'] ?? '',
+            'purchaser_email' => $row['Purchaser_EmailId'] ?? '',
+            'purchaser_website' => $row['Purchaser_Url'] ?? '',
+            'tender_notice_no' => $row['Notice_Ref_Number'] ?? '',
+            'tender_value' => $row['Cost'] ?? '',
+            'currency' => $row['Cost_Currency'] ?? '',
+            'posting_date' => $row['Published_Date'] ?? '',
+            'closing_date' => $row['Closing_Date'] ?? '',
+            'financier' => $row['Financier_Name'] ?? '',
+            'notice_document' => $row['Tender_Document'] ?? '',
+            'additional_documents' => $documents,
+        ];
+
+        return $this->withMatchedKeywords($this->normalizeTender($raw, (string) ($row['Published_Date'] ?? now()->toDateString())));
     }
 
     private function normalizeTender(array $item, string $postingDate): array

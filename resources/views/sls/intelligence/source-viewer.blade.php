@@ -126,6 +126,16 @@
         $sourceHost = strtolower((string) parse_url($sourceUrl, PHP_URL_HOST));
         $isPdfProxy = $sourceHost === 'idbdocs.iadb.org' || str_ends_with(strtolower($sourceUrl), '.pdf');
         $sourceButtonLabel = $isPdfProxy ? 'Open PDF' : 'Open original';
+        $sourceReturn = \App\Support\OriginalSourceReturn::resolve(
+            (string) $update->source_name,
+            request()->query('return_to'),
+            route('sls.intelligence.review', ['focus' => request('focus', 'all'), 'region' => request('region', 'all')]),
+            [
+                'search' => route('sls.intelligence.tendersOnTimeDesk', [], false),
+                'shortlist' => route('sls.intelligence.tendersOnTimeShortlist', [], false),
+                'calendar' => route('sls.intelligence.tendersOnTimeCalendar', [], false),
+            ]
+        );
         $rawTitle = trim((string) ($update->title_english ?: $update->title ?: $update->title_original));
         $isEurLexItem = filled($update->legal_document_code)
             || str_contains(strtolower((string) $update->source_name), 'eur-lex')
@@ -191,7 +201,7 @@
                     <button class="button secondary" type="submit">Check award</button>
                 </form>
                 <a class="button secondary" href="{{ route('sls.intelligence.awardedCompanies.create', ['country_update_id' => $update->id]) }}">Add awarded company</a>
-                <a class="button secondary" href="{{ route('sls.intelligence.review', ['focus' => request('focus', 'all'), 'region' => request('region', 'all')]) }}">Back to review</a>
+                <a class="button secondary" href="{{ $sourceReturn['url'] }}">{{ $sourceReturn['label'] }}</a>
                 <a class="button source-action" href="{{ $sourceUrl }}" target="_blank" rel="noopener noreferrer">{{ $sourceButtonLabel }}</a>
             </div>
         </header>

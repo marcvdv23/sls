@@ -43,11 +43,11 @@
                         @foreach ($shortlist as $entry)
                             @php($update = $entry->countryUpdate)
                             @php($meta = json_decode(trim(\Illuminate\Support\Str::after((string) ($update?->summary ?? ''), '[TendersOnTime JSON]')), true) ?: [])
-                            <tr>
+                            <tr id="tender-{{ $update?->id }}">
                                 <td title="{{ $update?->country?->name ?? 'Unknown' }}">{{ $update?->country?->name ?? 'Unknown' }}</td>
                                 <td>
                                     @if ($update)
-                                        <a class="tot-shortlist-title" href="{{ route('sls.intelligence.updates.sourcePage', $update) }}" title="{{ $update->title }}">{{ $update->title }}</a>
+                                        <a class="tot-shortlist-title" href="{{ route('sls.intelligence.updates.sourcePage', ['countryUpdate' => $update, 'return_to' => request()->getRequestUri() . '#tender-' . $update->id]) }}" title="{{ $update->title }}">{{ $update->title }}</a>
                                     @endif
                                 </td>
                                 <td>{{ $update?->publication_date?->toDateString() }}</td>
@@ -55,7 +55,7 @@
                                 <td>{{ $update?->reminder_due_at?->copy()->timezone('America/Chicago')->format('Y-m-d H:i') ?? 'Not set' }}</td>
                                 <td><span class="tot-plan-state {{ $entry->plan_response ? 'active' : '' }}">{{ $entry->plan_response ? 'Planning' : 'Not planned' }}</span></td>
                                 <td><div class="tot-shortlist-actions">
-                                    @if ($update)<a href="{{ route('sls.intelligence.updates.sourcePage', $update) }}">Details / docs</a>@endif
+                                    @if ($update)<a href="{{ route('sls.intelligence.updates.sourcePage', ['countryUpdate' => $update, 'return_to' => request()->getRequestUri() . '#tender-' . $update->id]) }}">Details / docs</a>@endif
                                     @if ($entry->plan_response)
                                         <a href="{{ route('sls.intelligence.tendersOnTimePlan.edit', $entry->id) }}">Edit plan</a>
                                     @else

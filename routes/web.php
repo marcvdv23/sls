@@ -70,6 +70,7 @@ use App\Services\SocialSecurityAdminDocumentService;
 use App\Services\SerpApiSearchService;
 use App\Services\TenderAwardLookupService;
 use App\Services\TendersOnTimeImportService;
+use App\Services\TendersOnTimeEmailAlertReview;
 use App\Services\TendersOnTimePurchaserService;
 use App\Services\UniversityMarketCrawlerService;
 use App\Services\UniversitySurveyCrawlerService;
@@ -10121,6 +10122,66 @@ Route::get('/sls/intelligence/tendersontime', function () {
     ]);
 })->name('sls.intelligence.tendersOnTimeDesk');
 
+Route::post('/sls/intelligence/tendersontime-email-alerts', function (Request $request, TendersOnTimeEmailAlertReview $review) {
+    abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
+    $data = $request->validate([
+        'files' => ['required', 'array', 'min:1', 'max:10'],
+        'files.*' => ['required', 'file', 'mimes:xlsx', 'max:5120'],
+    ]);
+    try {
+        $result = $review->prepare($data['files'], (int) auth()->id());
+    } catch (\Throwable $exception) {
+        return back()->withErrors(['files' => $exception->getMessage()]);
+    }
+    $token = Str::random(40);
+    Cache::put('tendersontime-email-alert:' . WorkspaceContext::currentWorkspaceId() . ':' . auth()->id() . ':' . $token, $result, now()->addHours(2));
+
+    return redirect()->route('sls.intelligence.tendersOnTimeEmailAlert.show', $token);
+})->name('sls.intelligence.tendersOnTimeEmailAlert.upload');
+
+Route::get('/sls/intelligence/tendersontime-email-alerts/{token}', function (string $token) {
+    abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
+    $result = Cache::get('tendersontime-email-alert:' . WorkspaceContext::currentWorkspaceId() . ':' . auth()->id() . ':' . $token);
+    if (! is_array($result)) {
+        return redirect()->route('sls.intelligence.tendersOnTimeDesk')->withErrors(['files' => 'This alert review expired. Upload the workbook again.']);
+    }
+
+    return view('sls.intelligence.tendersontime-email-alert', ['result' => $result, 'token' => $token]);
+})->name('sls.intelligence.tendersOnTimeEmailAlert.show');
+
+Route::post('/sls/intelligence/tendersontime-email-alerts/{token}/finish', function (Request $request, string $token, TendersOnTimeEmailAlertReview $review, TendersOnTimeImportService $importer) {
+    abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
+    $data = $request->validate([
+        'selected' => ['nullable', 'array'],
+        'selected.*' => ['integer', 'distinct', 'min:0'],
+    ]);
+    $key = 'tendersontime-email-alert:' . WorkspaceContext::currentWorkspaceId() . ':' . auth()->id() . ':' . $token;
+    $result = Cache::get($key);
+    if (! is_array($result)) {
+        return redirect()->route('sls.intelligence.tendersOnTimeDesk')->withErrors(['files' => 'This alert review expired. Upload the workbook again.']);
+    }
+    $items = $result['items'];
+    $selected = array_map('intval', $data['selected'] ?? []);
+    foreach ($selected as $index) {
+        abort_unless(array_key_exists($index, $items), 422);
+    }
+    try {
+        DB::transaction(function () use ($selected, $items, $importer, $review) {
+            foreach ($selected as $index) {
+                $importer->shortlist($items[$index], auth()->id(), manualAlert: true);
+            }
+            $review->markReviewed($items, (int) auth()->id());
+        });
+    } catch (\Throwable $exception) {
+        report($exception);
+        return back()->withErrors(['selected' => 'The selected alerts could not be saved. Check the application log and retry.']);
+    }
+    Cache::forget($key);
+
+    return redirect()->route('sls.intelligence.tendersOnTimeShortlist')
+        ->with('status', count($selected) . ' tender(s) shortlisted. All other alert details were discarded.');
+})->name('sls.intelligence.tendersOnTimeEmailAlert.finish');
+
 Route::post('/sls/intelligence/tendersontime-preview', function (Request $request, TendersOnTimeImportService $importer) {
     abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
 
@@ -10140,13 +10201,15 @@ Route::post('/sls/intelligence/tendersontime-preview', function (Request $reques
     return redirect()->route('sls.intelligence.tendersOnTimePreview.show', $token);
 })->name('sls.intelligence.tendersOnTimePreview');
 
-Route::get('/sls/intelligence/tendersontime-preview/{token}', function (string $token) {
+Route::get('/sls/intelligence/tendersontime-preview/{token}', function (string $token, TendersOnTimeEmailAlertReview $review) {
     abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
 
     $result = Cache::get('tendersontime-preview:' . WorkspaceContext::currentWorkspaceId() . ':' . auth()->id() . ':' . $token);
     if (! is_array($result)) {
         return redirect()->route('sls.intelligence.tendersOnTimeDesk')->withErrors(['preview' => 'The preview expired. Fetch the posting date again.']);
     }
+
+    $review->markReviewed(array_merge($result['items'] ?? [], $result['excluded_items'] ?? []), (int) auth()->id());
 
     return view('sls.intelligence.tendersontime-preview', ['result' => $result, 'previewToken' => $token]);
 })->name('sls.intelligence.tendersOnTimePreview.show');
@@ -10187,7 +10250,7 @@ Route::post('/sls/intelligence/tendersontime-preview/{token}/include-excluded', 
         ->with('status', 'Tender moved to the preview. Select it there to save it to the shortlist.');
 })->name('sls.intelligence.tendersOnTimePreview.includeExcluded');
 
-Route::post('/sls/intelligence/tendersontime-shortlist', function (Request $request, TendersOnTimeImportService $importer) {
+Route::post('/sls/intelligence/tendersontime-shortlist', function (Request $request, TendersOnTimeImportService $importer, TendersOnTimeEmailAlertReview $review) {
     abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
 
     $data = $request->validate([
@@ -10196,7 +10259,8 @@ Route::post('/sls/intelligence/tendersontime-shortlist', function (Request $requ
         'selected.*' => ['required', 'integer', 'distinct', 'min:0'],
     ]);
     $key = 'tendersontime-preview:' . WorkspaceContext::currentWorkspaceId() . ':' . auth()->id() . ':' . $data['preview_token'];
-    $items = Cache::get($key)['items'] ?? null;
+    $preview = Cache::get($key);
+    $items = $preview['items'] ?? null;
 
     if (! is_array($items)) {
         return redirect()->route('sls.intelligence.tendersOnTimeDesk')->withErrors(['preview' => 'The preview expired. Fetch the posting date again.']);
@@ -10221,6 +10285,7 @@ Route::post('/sls/intelligence/tendersontime-shortlist', function (Request $requ
                 throw new \RuntimeException('The selected tenders were not visible in the current workspace after saving.');
             }
         });
+        $review->markReviewed(array_merge($items, $preview['excluded_items'] ?? []), (int) auth()->id());
     } catch (\Throwable $exception) {
         report($exception);
 
