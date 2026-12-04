@@ -86,6 +86,9 @@
         .tender-detail { display: grid; gap: 2px; }
         .tender-detail span { color: var(--text-secondary); font-size: 11px; font-weight: 900; letter-spacing: .04em; text-transform: uppercase; }
         .tender-doc-list { display: grid; gap: 5px; margin: 8px 0 0; padding: 0; list-style: none; }
+        .tender-edit-row { display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin-top:12px; }
+        .tender-edit-row label { display:grid; gap:4px; min-width:min(100%, 380px); font-weight:700; }
+        .tender-edit-row input { padding:8px; border:1px solid var(--border-subtle); border-radius:6px; font:inherit; }
         .tagged-orgs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 14px; }
         .org-chip { display: inline-flex; gap: 8px; align-items: center; border: 1px solid var(--border-subtle); border-radius: 999px; padding: 5px 9px; background: var(--bg-primary); }
         .org-chip form { display: inline; }
@@ -168,6 +171,16 @@
                 @endif
             </div>
             <div class="source-actions">
+                @if ($tendersOnTimeShortlist ?? null)
+                    @if ($tendersOnTimeShortlist->plan_response)
+                        <a class="button secondary" href="{{ route('sls.intelligence.tendersOnTimePlan.edit', $tendersOnTimeShortlist->id) }}">Edit response plan</a>
+                    @else
+                        <form method="post" action="{{ route('sls.intelligence.tendersOnTimePlan.start', $tendersOnTimeShortlist->id) }}">
+                            @csrf
+                            <button class="button secondary" type="submit">Plan response</button>
+                        </form>
+                    @endif
+                @endif
                 <button class="button secondary" type="button" onclick="window.print()">Print</button>
                 <form method="post" action="{{ route('sls.intelligence.updates.extractContacts', $update) }}">
                     @csrf
@@ -193,6 +206,7 @@
         @endif
 
         @if ($tendersOnTimeMeta)
+            @php($effectivePurchaserName = $tendersOnTimeShortlist?->purchaser_name_override ?: ($tendersOnTimeMeta['purchaser_name'] ?? ''))
             <section class="tender-details" aria-label="Tender details">
                 <p class="eyebrow">Tender Details</p>
                 <h2>{{ $tendersOnTimeMeta['document_type'] ?? 'Tender notice' }}</h2>
@@ -205,7 +219,7 @@
                         'Posting date' => $tendersOnTimeMeta['posting_date'] ?? null,
                         'Closing date' => $tendersOnTimeMeta['closing_date'] ?? null,
                         'Bidding type' => $tendersOnTimeMeta['bidding_type'] ?? null,
-                        'Purchaser' => $tendersOnTimeMeta['purchaser_name'] ?? null,
+                        'Purchaser' => $effectivePurchaserName,
                         'Purchaser country' => $tendersOnTimeMeta['purchaser_country'] ?? null,
                         'Email' => $tendersOnTimeMeta['purchaser_email'] ?? null,
                         'Website' => $tendersOnTimeMeta['purchaser_website'] ?? null,
@@ -221,6 +235,18 @@
                         @endif
                     @endforeach
                 </div>
+                @if ($tendersOnTimeShortlist)
+                    <form class="tender-edit-row" method="post" action="{{ route('sls.intelligence.tendersOnTimePurchaser.update', $tendersOnTimeShortlist->id) }}">
+                        @csrf @method('PUT')
+                        <label>Correct purchaser organization
+                            <input name="purchaser_name" value="{{ old('purchaser_name', $effectivePurchaserName) }}" required maxlength="255" autocomplete="organization">
+                        </label>
+                        <button class="button secondary" type="submit">Save purchaser</button>
+                        @if ($tendersOnTimeShortlist->purchaser_name_override && $tendersOnTimeShortlist->purchaser_name_override !== ($tendersOnTimeMeta['purchaser_name'] ?? null))
+                            <small class="muted">Provider value: {{ $tendersOnTimeMeta['purchaser_name'] ?? 'Not provided' }}</small>
+                        @endif
+                    </form>
+                @endif
                 @if (filled($tendersOnTimeMeta['purchaser_address'] ?? null))
                     <p class="muted" style="margin-top:10px;">{{ $tendersOnTimeMeta['purchaser_address'] }}</p>
                 @endif
@@ -231,6 +257,24 @@
                             <li><a href="{{ $documentUrl }}" target="_blank" rel="noopener noreferrer">{{ $loop->first ? 'Notice document' : 'Additional document ' . ($loop->iteration - 1) }}</a></li>
                         @endforeach
                     </ul>
+                @endif
+                @if ($tendersOnTimeShortlist)
+                    <form class="tender-edit-row" method="post" enctype="multipart/form-data" action="{{ route('sls.intelligence.tendersOnTimeDocuments.store', $tendersOnTimeShortlist->id) }}">
+                        @csrf
+                        <label>Upload tender documents
+                            <input type="file" name="documents[]" accept=".pdf,.txt,.csv,.md,.html,.htm,.eml,.docx,.xlsx" multiple required>
+                        </label>
+                        <button class="button secondary" type="submit">Upload</button>
+                    </form>
+                    @if ($tendersOnTimeShortlist->documents->isNotEmpty())
+                        <ul class="tender-doc-list">
+                            @foreach ($tendersOnTimeShortlist->documents as $document)
+                                <li><a href="{{ route('sls.intelligence.tendersOnTimeDocuments.download', [$tendersOnTimeShortlist->id, $document->id]) }}">{{ $document->sourceDocument?->original_filename ?? 'Tender document' }}</a>
+                                    <span class="muted">{{ $document->organization?->name ?? 'Purchaser not linked' }} · {{ $document->sourceDocument?->chunks?->count() ?? 0 }} searchable sections</span>
+                                    @if ($document->sourceDocument)<a href="{{ route('sls.knowledge.show', $document->sourceDocument) }}">Review extraction</a>@endif</li>
+                            @endforeach
+                        </ul>
+                    @endif
                 @endif
                 @php($rawTenderRecord = $tendersOnTimeRawRecord ?? ($tendersOnTimeMeta['raw_api_record'] ?? null))
                 @if (is_array($rawTenderRecord))
@@ -334,10 +378,10 @@
                 <form class="source-tool" method="post" action="{{ route('sls.intelligence.updates.organizations.store', $update) }}" id="organization-tag-form">
                     @csrf
                     <input type="hidden" name="market_organization_id" id="market_organization_id">
-                    <input type="hidden" name="context" value="mentioned">
+                    <input type="hidden" name="context" id="organization_context" value="{{ filled($effectivePurchaserName ?? null) ? 'purchaser' : 'mentioned' }}">
                     <span class="tool-label">Tag organization</span>
                     <div class="compact-row suggestion-box">
-                        <input id="organization_name" name="organization_name" autocomplete="off" placeholder="Type organization name">
+                        <input id="organization_name" name="organization_name" autocomplete="off" placeholder="Type organization name" value="{{ old('organization_name', $effectivePurchaserName ?? '') }}">
                         <button class="source-button-link" type="submit">Tag</button>
                         <div id="org-suggestions" class="org-suggestions" role="listbox"></div>
                     </div>
@@ -374,6 +418,8 @@
     <script>
         const orgInput = document.getElementById('organization_name');
         const orgIdInput = document.getElementById('market_organization_id');
+        const orgContextInput = document.getElementById('organization_context');
+        const purchaserName = @json((string) ($effectivePurchaserName ?? ''));
         const suggestionBox = document.getElementById('org-suggestions');
         const sourceActionForm = document.getElementById('source-action-form');
         const actionStatus = document.getElementById('map_action_status');
@@ -428,6 +474,9 @@
 
         orgInput?.addEventListener('input', () => {
             orgIdInput.value = '';
+            if (orgContextInput) {
+                orgContextInput.value = purchaserName && orgInput.value.trim().toLowerCase() === purchaserName.trim().toLowerCase() ? 'purchaser' : 'mentioned';
+            }
             window.clearTimeout(orgSearchTimer);
             const q = orgInput.value.trim();
             if (q.length < 2) {
@@ -458,6 +507,9 @@
                         button.addEventListener('click', () => {
                             orgInput.value = match.name;
                             orgIdInput.value = match.id;
+                            if (orgContextInput) {
+                                orgContextInput.value = purchaserName && match.name.trim().toLowerCase() === purchaserName.trim().toLowerCase() ? 'purchaser' : 'mentioned';
+                            }
                             clearOrgSuggestions();
                         });
                         suggestionBox.appendChild(button);

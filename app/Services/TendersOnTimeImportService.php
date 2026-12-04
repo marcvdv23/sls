@@ -203,10 +203,13 @@ class TendersOnTimeImportService
             $update = $this->storeTender($item);
         }
 
-        return TendersOnTimeShortlist::query()->updateOrCreate(
+        $shortlist = TendersOnTimeShortlist::query()->updateOrCreate(
             ['workspace_id' => WorkspaceContext::currentWorkspaceId(), 'country_update_id' => $update->id],
             ['shortlisted_by_user_id' => $userId, 'raw_api_record' => $item['raw_api_record'] ?? null]
         );
+        app(TendersOnTimePurchaserService::class)->link($shortlist);
+
+        return $shortlist;
     }
 
     private function normalizeTender(array $item, string $postingDate): array

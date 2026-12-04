@@ -70,6 +70,7 @@ use App\Services\SocialSecurityAdminDocumentService;
 use App\Services\SerpApiSearchService;
 use App\Services\TenderAwardLookupService;
 use App\Services\TendersOnTimeImportService;
+use App\Services\TendersOnTimePurchaserService;
 use App\Services\UniversityMarketCrawlerService;
 use App\Services\UniversitySurveyCrawlerService;
 use App\Support\CountryUpdateClassifier;
@@ -5570,12 +5571,14 @@ Route::get('/sls/intelligence/updates/{countryUpdate}/source-page', function (Co
     $mappingSelectorMode = in_array(config('sls.review_mapping_selector', 'multi_select_dropdown'), ['multi_select_dropdown', 'checkbox_list'], true)
         ? config('sls.review_mapping_selector', 'multi_select_dropdown')
         : 'multi_select_dropdown';
+    $tendersOnTimeShortlist = str_contains(strtolower((string) $countryUpdate->source_name), 'tendersontime')
+        ? TendersOnTimeShortlist::query()->with('documents.sourceDocument', 'documents.organization')->where('country_update_id', $countryUpdate->id)->first()
+        : null;
 
     return view('sls.intelligence.source-viewer', [
         'update' => $countryUpdate,
-        'tendersOnTimeRawRecord' => str_contains(strtolower((string) $countryUpdate->source_name), 'tendersontime')
-            ? TendersOnTimeShortlist::query()->where('country_update_id', $countryUpdate->id)->first()?->raw_api_record
-            : null,
+        'tendersOnTimeShortlist' => $tendersOnTimeShortlist,
+        'tendersOnTimeRawRecord' => $tendersOnTimeShortlist?->raw_api_record,
         'products' => $orderedProducts(),
         'mappedProductIds' => $countryUpdate->opportunities->pluck('product_id')->filter()->map(fn ($id) => (int) $id)->all(),
         'mappingSelectorMode' => $mappingSelectorMode,
@@ -5752,25 +5755,34 @@ Route::post('/sls/intelligence/updates/{countryUpdate}/organizations', function 
         $name = SocialSecurityAdminNameCleaner::repairMojibake(trim((string) ($data['organization_name'] ?? '')));
         abort_if($name === '', 422, 'Choose an organization or enter a new organization name.');
         $country = $countryUpdate->country;
-        $fingerprint = hash('sha256', 'manual-story-org|' . ($country?->iso_code ?? '') . '|' . Str::lower(Str::ascii($name)));
-        $organization = MarketOrganization::query()->firstOrCreate(
-            ['source_fingerprint' => $fingerprint],
-            [
-                'name' => $name,
-                'name_normalized' => Str::lower(trim(Str::ascii($name))),
-                'organization_type' => 'government_agency',
-                'industry' => 'Other',
-                'country' => $country?->name,
-                'country_raw' => $country?->name,
-                'country_iso' => $country?->iso_code,
-                'country_resolution_status' => $country ? 'resolved' : 'unknown',
-                'region' => $country?->region,
-                'status' => 'active',
-                'lead_status' => 'researching',
-                'lead_source' => 'manual intelligence story tag',
-                'notes' => 'Created from source viewer while tagging intelligence item #' . $countryUpdate->id . '.',
-            ]
-        );
+        $normalized = Str::lower(trim(preg_replace('/\s+/', ' ', Str::ascii($name))));
+        $organization = $country?->iso_code
+            ? MarketOrganization::query()->where('country_iso', $country->iso_code)->where('name_normalized', $normalized)->whereNotIn('status', ['duplicate', 'sanctioned'])->first()
+            : null;
+
+        if (! $organization) {
+            $fingerprint = hash('sha256', 'manual-story-org|' . ($country?->iso_code ?? '') . '|' . $normalized);
+            $isTenderPurchaser = ($data['context'] ?? '') === 'purchaser';
+            $organization = MarketOrganization::query()->firstOrCreate(
+                ['source_fingerprint' => $fingerprint],
+                [
+                    'name' => $name,
+                    'name_normalized' => $normalized,
+                    'organization_type' => $isTenderPurchaser ? 'other' : 'government_agency',
+                    'industry' => 'other',
+                    'organization_subcategory' => 'other',
+                    'country' => $country?->name,
+                    'country_raw' => $country?->name,
+                    'country_iso' => $country?->iso_code,
+                    'country_resolution_status' => $country ? 'resolved' : 'unknown',
+                    'region' => $country?->region,
+                    'status' => 'active',
+                    'lead_status' => 'researching',
+                    'lead_source' => 'manual intelligence story tag',
+                    'notes' => 'Created from source viewer while tagging intelligence item #' . $countryUpdate->id . '.',
+                ]
+            );
+        }
     }
 
     CountryUpdateOrganization::query()->updateOrCreate(
@@ -10227,6 +10239,170 @@ Route::get('/sls/intelligence/tendersontime-shortlist', function () {
         'shortlist' => TendersOnTimeShortlist::query()->with('countryUpdate.country')->latest()->paginate(50),
     ]);
 })->name('sls.intelligence.tendersOnTimeShortlist');
+
+Route::put('/sls/intelligence/tendersontime-shortlist/{id}/purchaser', function (Request $request, int $id, TendersOnTimePurchaserService $purchasers) {
+    abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
+    $entry = TendersOnTimeShortlist::query()->with('countryUpdate')->findOrFail($id);
+    $data = $request->validate(['purchaser_name' => ['required', 'string', 'max:255']]);
+    $name = trim($data['purchaser_name']);
+    if (in_array(Str::lower($name), ['n/a', 'na', 'none', 'unknown', 'marketing', 'procurement', 'purchasing'], true)) {
+        return back()->withErrors(['purchaser_name' => 'Enter the actual purchaser organization, not a department or placeholder.']);
+    }
+    DB::transaction(function () use ($entry, $name, $purchasers) {
+        $entry->update(['purchaser_name_override' => $name]);
+        $organization = $purchasers->link($entry);
+        if (! $organization) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'purchaser_name' => 'The purchaser could not be linked. Check the country and try again.',
+            ]);
+        }
+        CountryUpdateOrganization::query()->where('country_update_id', $entry->country_update_id)
+            ->where('context', 'purchaser')->where('market_organization_id', '!=', $organization->id)->delete();
+        foreach ($entry->documents as $document) {
+            $document->update(['market_organization_id' => $organization->id]);
+            $document->sourceDocument?->update(['related_organization_name' => $organization->name]);
+        }
+    });
+    return back()->with('status', 'Purchaser updated and linked to this tender.');
+})->name('sls.intelligence.tendersOnTimePurchaser.update');
+
+Route::post('/sls/intelligence/tendersontime-shortlist/{id}/documents', function (Request $request, int $id, KnowledgeIngestionService $ingestion, TendersOnTimePurchaserService $purchasers) {
+    abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
+    $entry = TendersOnTimeShortlist::query()->with('countryUpdate.country')->findOrFail($id);
+    $data = $request->validate([
+        'documents' => ['required', 'array', 'min:1', 'max:10'],
+        'documents.*' => ['required', 'file', 'mimes:pdf,txt,csv,md,html,htm,eml,docx,xlsx', 'max:51200'],
+    ]);
+    $organization = $purchasers->link($entry);
+    if (! $organization) {
+        return back()->withErrors(['documents' => 'Correct the purchaser organization before uploading documents so the files can be linked to it.']);
+    }
+    $count = 0;
+    foreach ($data['documents'] as $file) {
+        $source = $ingestion->ingest($file, [
+            'title' => Str::limit($entry->countryUpdate->title . ' - ' . pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME), 250, ''),
+            'source_type' => 'rfp',
+            'intake_category' => 'tender_or_opportunity',
+            'intake_action' => 'searchable_library',
+            'related_country_id' => $entry->countryUpdate->country_id,
+            'related_organization_name' => $organization->name,
+            'source_url' => $entry->countryUpdate->source_url,
+            'language_code' => 'en',
+        ]);
+        $entry->documents()->create([
+            'source_document_id' => $source->id,
+            'market_organization_id' => $organization->id,
+        ]);
+        $count++;
+    }
+    return back()->with('status', $count . ' tender document(s) uploaded and queued for review.');
+})->name('sls.intelligence.tendersOnTimeDocuments.store');
+
+Route::get('/sls/intelligence/tendersontime-shortlist/{id}/documents/{document}', function (int $id, int $document) {
+    abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
+    $entry = TendersOnTimeShortlist::query()->findOrFail($id);
+    $attachment = $entry->documents()->with('sourceDocument')->findOrFail($document);
+    $source = $attachment->sourceDocument;
+    abort_unless($source && Storage::exists($source->storage_path), 404);
+    return Storage::download($source->storage_path, $source->original_filename);
+})->name('sls.intelligence.tendersOnTimeDocuments.download');
+
+Route::get('/sls/intelligence/tendersontime-calendar', function (Request $request) {
+    abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
+
+    $monthKey = (string) $request->query('month', now('America/Chicago')->format('Y-m'));
+    abort_unless(preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $monthKey) === 1, 422);
+    $month = Carbon::parse($monthKey . '-01', 'UTC')->startOfMonth();
+    $planned = TendersOnTimeShortlist::query()->where('plan_response', true)->with('countryUpdate.country')->get();
+    $events = $planned->flatMap(function (TendersOnTimeShortlist $entry) {
+        $timezone = $entry->deadline_timezone ?: 'UTC';
+
+        return collect([
+            'questions' => $entry->questions_deadline_at,
+            'response' => $entry->response_deadline_at,
+        ])->filter()->map(function ($deadline, string $kind) use ($entry, $timezone) {
+            $local = $deadline->copy()->timezone($timezone);
+
+            return [
+                'entry' => $entry,
+                'kind' => $kind,
+                'at' => $deadline,
+                'date' => $local->toDateString(),
+                'time' => $local->format('H:i'),
+                'timezone' => $timezone,
+            ];
+        })->values();
+    })->sortBy(fn (array $event) => $event['at']->getTimestamp())->values();
+
+    $start = $month->copy()->startOfWeek(Carbon::MONDAY);
+    $end = $month->copy()->endOfMonth()->endOfWeek(Carbon::SUNDAY);
+    $days = collect();
+    for ($day = $start->copy(); $day->lte($end); $day->addDay()) {
+        $days->push($day->copy());
+    }
+
+    return view('sls.intelligence.tendersontime-calendar', [
+        'month' => $month,
+        'weeks' => $days->chunk(7),
+        'eventsByDate' => $events->filter(fn (array $event) => str_starts_with($event['date'], $monthKey))->groupBy('date'),
+        'upcoming' => $events->filter(fn (array $event) => $event['at']->gte(now()))->take(12),
+        'withoutDates' => $planned->filter(fn (TendersOnTimeShortlist $entry) => ! $entry->questions_deadline_at && ! $entry->response_deadline_at),
+    ]);
+})->name('sls.intelligence.tendersOnTimeCalendar');
+
+Route::get('/sls/intelligence/tendersontime-shortlist/{id}/plan', function (int $id) {
+    abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
+
+    return view('sls.intelligence.tendersontime-plan', [
+        'entry' => TendersOnTimeShortlist::query()->with('countryUpdate.country')->findOrFail($id),
+        'timezones' => \DateTimeZone::listIdentifiers(),
+    ]);
+})->name('sls.intelligence.tendersOnTimePlan.edit');
+
+Route::post('/sls/intelligence/tendersontime-shortlist/{id}/plan/start', function (int $id) {
+    abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
+
+    TendersOnTimeShortlist::query()->findOrFail($id)->update(['plan_response' => true]);
+
+    return redirect()->route('sls.intelligence.tendersOnTimePlan.edit', $id)->with('status', 'Response planning started. Add deadlines when known.');
+})->name('sls.intelligence.tendersOnTimePlan.start');
+
+Route::put('/sls/intelligence/tendersontime-shortlist/{id}/plan', function (Request $request, int $id) {
+    abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
+
+    $entry = TendersOnTimeShortlist::query()->findOrFail($id);
+    $data = $request->validate([
+        'questions_deadline_at' => ['nullable', 'date_format:Y-m-d\TH:i'],
+        'response_deadline_at' => ['nullable', 'date_format:Y-m-d\TH:i'],
+        'deadline_timezone' => ['nullable', 'required_with:questions_deadline_at,response_deadline_at', Rule::in(\DateTimeZone::listIdentifiers())],
+    ]);
+    $timezone = $data['deadline_timezone'] ?? 'UTC';
+    $entry->update([
+        'plan_response' => true,
+        'questions_deadline_at' => filled($data['questions_deadline_at'] ?? null)
+            ? Carbon::createFromFormat('!Y-m-d\TH:i', $data['questions_deadline_at'], $timezone)->utc()->toDateTimeString()
+            : null,
+        'response_deadline_at' => filled($data['response_deadline_at'] ?? null)
+            ? Carbon::createFromFormat('!Y-m-d\TH:i', $data['response_deadline_at'], $timezone)->utc()->toDateTimeString()
+            : null,
+        'deadline_timezone' => $timezone,
+    ]);
+
+    return redirect()->route('sls.intelligence.tendersOnTimeShortlist')->with('status', 'Response plan saved.');
+})->name('sls.intelligence.tendersOnTimePlan.update');
+
+Route::delete('/sls/intelligence/tendersontime-shortlist/{id}/plan', function (int $id) {
+    abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);
+
+    TendersOnTimeShortlist::query()->findOrFail($id)->update([
+        'plan_response' => false,
+        'questions_deadline_at' => null,
+        'response_deadline_at' => null,
+        'deadline_timezone' => 'UTC',
+    ]);
+
+    return redirect()->route('sls.intelligence.tendersOnTimeShortlist')->with('status', 'Response plan removed. Tender remains shortlisted.');
+})->name('sls.intelligence.tendersOnTimePlan.destroy');
 
 Route::delete('/sls/intelligence/tendersontime-shortlist/{id}', function (int $id) {
     abort_unless(WorkspaceContext::current()?->workspace_key === 'social_security', 403);

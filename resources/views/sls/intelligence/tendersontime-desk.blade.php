@@ -7,6 +7,7 @@
 @section('topbar_actions')
     <a class="button secondary" href="{{ route('sls.intelligence.review', ['focus' => 'all', 'region' => 'all', 'retrieved' => 'current', 'type' => 'tenders']) }}">News & Tenders</a>
     <a class="button secondary" href="{{ route('sls.intelligence.tendersOnTimeShortlist') }}">Shortlist ({{ number_format($shortlistCount) }})</a>
+    <a class="button secondary" href="{{ route('sls.intelligence.tendersOnTimeCalendar') }}">Deadline calendar</a>
 @endsection
 
 @push('head')

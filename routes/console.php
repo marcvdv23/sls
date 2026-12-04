@@ -19,6 +19,7 @@ use App\Services\SourceMaintenanceImportService;
 use App\Services\TenderAwardLookupService;
 use App\Services\TenderDocumentProcessor;
 use App\Services\TendersOnTimeImportService;
+use App\Services\TendersOnTimePurchaserService;
 use App\Services\TitleTranslationService;
 use App\Services\UniversityMarketCrawlerService;
 use App\Services\UniversitySurveyCrawlerService;
@@ -1032,6 +1033,47 @@ Artisan::command('sls:tendersontime-import {--workspace=2interact : Workspace ke
 
     return ($result['errors'] ?? []) === [] ? 0 : 1;
 })->purpose('Import daily tender notices from the TendersOnTime API into News & Tenders review');
+
+Artisan::command('sls:backfill-tendersontime-purchasers', function (TendersOnTimePurchaserService $service) {
+    $workspaceId = DB::table('workspaces')->where('workspace_key', 'social_security')->value('id');
+    if (! $workspaceId) {
+        $this->error('2Interact workspace not found.');
+
+        return 1;
+    }
+
+    WorkspaceContext::forceWorkspace((int) $workspaceId);
+    $checked = 0;
+    $created = 0;
+    $linked = 0;
+    $failed = 0;
+    \App\Models\TendersOnTimeShortlist::query()
+        ->with('countryUpdate.country')
+        ->chunkById(100, function ($entries) use ($service, &$checked, &$created, &$linked, &$failed) {
+            foreach ($entries as $entry) {
+                $checked++;
+                try {
+                    $organization = $service->link($entry);
+                    if ($organization) {
+                        $linked++;
+                        $created += $organization->wasRecentlyCreated ? 1 : 0;
+                    }
+                } catch (\Throwable $exception) {
+                    $failed++;
+                    if ($failed <= 10) {
+                        $this->warn('Shortlist #' . $entry->id . ': ' . $exception->getMessage());
+                    }
+                }
+            }
+        });
+
+    $this->line("Saved tenders checked: {$checked}");
+    $this->line("Purchasers linked: {$linked}");
+    $this->line("Organizations created: {$created}");
+    $this->line("Errors: {$failed}");
+
+    return $failed === 0 ? 0 : 1;
+})->purpose('Create and tag purchaser organizations for existing 2Interact TendersOnTime shortlists');
 
 Artisan::command('sls:crawler-discovery-pilot {crawler_id} {--country= : Optional country name or ISO code} {--organizations=10 : Number of organizations} {--calls=10 : Maximum SerpAPI calls} {--results=5 : Results per query} {--batch-id= : Existing market_crawler_runs batch row to update} {--organization-ids= : Comma-separated staged organization IDs}', function (UniversityMarketCrawlerService $service) {
     $crawler = MarketCrawler::query()->findOrFail((int) $this->argument('crawler_id'));
