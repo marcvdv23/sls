@@ -45,7 +45,7 @@ class CampaignOrganizationMatcher
         }
 
         try {
-            $headers = fgetcsv($handle);
+            $headers = fgetcsv($handle, 0, ',', '"', '');
             $headers = array_map(fn ($header) => trim((string) $header, "\xEF\xBB\xBF \t\r\n"), $headers ?: []);
             $required = ['Country', 'Body', 'Acronym', 'Type', 'Head', 'Title', 'Head email', 'Email', 'Website'];
             if (array_diff($required, $headers)) {
@@ -56,7 +56,10 @@ class CampaignOrganizationMatcher
             $organizationsByCountry = [];
             $counts = ['matched' => 0, 'needs_review' => 0, 'missing' => 0, 'unchanged' => 0];
             $workspaceId = WorkspaceContext::currentWorkspaceId();
-            while (($values = fgetcsv($handle)) !== false) {
+            while (($values = fgetcsv($handle, 0, ',', '"', '')) !== false) {
+                if ($values === [null]) {
+                    continue;
+                }
                 if (count($values) !== count($headers)) {
                     throw ValidationException::withMessages(['file' => 'A CSV row has the wrong number of columns.']);
                 }
