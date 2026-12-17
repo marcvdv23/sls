@@ -92,14 +92,14 @@ class CampaignOrganizationReviewController extends Controller
             'organization_type' => ['required', 'in:government_agency,pension_fund,other'],
             'confirm_distinct' => ['accepted'],
         ]);
-        $this->assertReviewable($review);
+        $this->assertCanCreate($review);
         if (! $review->country_iso) {
             throw ValidationException::withMessages(['country' => 'Resolve the country ISO code before adding this organization.']);
         }
 
         $organization = DB::transaction(function () use ($review, $data) {
             $review = CampaignOrganizationReview::query()->lockForUpdate()->findOrFail($review->id);
-            $this->assertReviewable($review);
+            $this->assertCanCreate($review);
             $activeIds = array_diff($review->candidate_ids ?: [], $review->rejected_ids ?: []);
             if ($activeIds) {
                 throw ValidationException::withMessages(['create' => 'Reject the remaining proposed matches before adding a new organization.']);
@@ -178,6 +178,12 @@ class CampaignOrganizationReviewController extends Controller
     private function assertReviewable(CampaignOrganizationReview $review): void
     {
         abort_unless($review->campaign_key === CampaignOrganizationMatcher::CAMPAIGN && $review->status === 'needs_review', 404);
+    }
+
+    private function assertCanCreate(CampaignOrganizationReview $review): void
+    {
+        abort_unless($review->campaign_key === CampaignOrganizationMatcher::CAMPAIGN
+            && in_array($review->status, ['needs_review', 'missing'], true), 404);
     }
 
     private function candidate(CampaignOrganizationReview $review, int $id): MarketOrganization

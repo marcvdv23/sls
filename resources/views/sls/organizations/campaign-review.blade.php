@@ -119,7 +119,7 @@
                                 <button class="button secondary" type="submit">Merge SLS records</button>
                             </form>
                         @endif
-                        @if ($review->status === 'needs_review' && $options->isEmpty())
+                        @if (in_array($review->status, ['needs_review', 'missing'], true) && $options->isEmpty())
                             <form class="match-action" method="post" action="{{ route('sls.organizations.campaignReview.create', $review) }}">
                                 @csrf
                                 <label>Classification
