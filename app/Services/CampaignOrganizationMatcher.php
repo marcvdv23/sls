@@ -7,6 +7,7 @@ use App\Models\Country;
 use App\Models\MarketOrganization;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -38,6 +39,11 @@ class CampaignOrganizationMatcher
     }
 
     public function import(UploadedFile $file): array
+    {
+        return DB::transaction(fn () => $this->importRows($file));
+    }
+
+    private function importRows(UploadedFile $file): array
     {
         $handle = fopen($file->getRealPath(), 'rb');
         if (! $handle) {
