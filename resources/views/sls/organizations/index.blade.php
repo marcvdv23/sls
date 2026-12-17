@@ -97,6 +97,8 @@
             </div>
             <div class="actions">
                 <a class="button secondary" href="{{ route('sls.intelligence.sources') }}">Source coverage</a>
+                <a class="button secondary" href="{{ route('sls.organizations.crawlerResults') }}">Crawler results & export</a>
+                <a class="button secondary" href="{{ route('sls.organizations.campaignReview.index') }}">Campaign match review</a>
                 <a class="button secondary" href="{{ route('sls.emailAccounts.index') }}">Email boxes</a>
                 <a class="button secondary" href="{{ route('sls.survey.universities') }}">University survey contacts</a>
                 <a class="button" href="{{ url('/sls') }}">Dashboard</a>

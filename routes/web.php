@@ -51,6 +51,7 @@ use App\Models\UserGroupPermission;
 use App\Models\UserGroupProductAccess;
 use App\Models\Workspace;
 use App\Models\WorkspaceUserMembership;
+use App\Http\Controllers\CampaignOrganizationReviewController;
 use App\Services\KnowledgeChatService;
 use App\Services\KnowledgeIngestionService;
 use App\Services\BankDomainGuessService;
@@ -6315,6 +6316,13 @@ $normalizeCountryForOrganization = function (?string $value, ?string $explicitIs
     ];
 };
 
+Route::get('/sls/organizations/campaign-review', [CampaignOrganizationReviewController::class, 'index'])->name('sls.organizations.campaignReview.index');
+Route::post('/sls/organizations/campaign-review/import', [CampaignOrganizationReviewController::class, 'import'])->name('sls.organizations.campaignReview.import');
+Route::post('/sls/organizations/campaign-review/{review}/accept', [CampaignOrganizationReviewController::class, 'accept'])->name('sls.organizations.campaignReview.accept');
+Route::post('/sls/organizations/campaign-review/{review}/reject', [CampaignOrganizationReviewController::class, 'reject'])->name('sls.organizations.campaignReview.reject');
+Route::post('/sls/organizations/campaign-review/{review}/create', [CampaignOrganizationReviewController::class, 'create'])->name('sls.organizations.campaignReview.create');
+Route::post('/sls/organizations/campaign-review/{review}/merge', [CampaignOrganizationReviewController::class, 'merge'])->name('sls.organizations.campaignReview.merge');
+
 Route::get('/sls/organizations', function (Request $request) use ($marketOrganizationTypes, $marketIndustries, $marketOrganizationSubcategories, $marketCrawlerTypes, $marketLeadStatuses, $seedMarketCrawlers, $normalizeCountryForOrganization) {
     $seedMarketCrawlers();
 
@@ -6410,19 +6418,19 @@ Route::get('/sls/organizations/crawler-results', function (Request $request) use
     $hasNews = (string) $request->query('has_news', 'all');
     $contactQuality = (string) $request->query('contact_quality', 'all');
     $export = $request->query('export') === 'csv';
-    $limit = $export ? 5000 : 750;
-
-    $rows = MarketOrganization::query()
+    $rowsQuery = MarketOrganization::query()
         ->leftJoin('market_organization_contacts as contacts', 'contacts.market_organization_id', '=', 'market_organizations.id')
         ->leftJoin('market_crawlers as crawlers', 'crawlers.id', '=', 'market_organizations.market_crawler_id')
         ->select([
             'market_organizations.id as organization_id',
+            'market_organizations.product_id',
             'market_organizations.name as organization_name',
             'market_organizations.country',
             'market_organizations.country_iso',
             'market_organizations.organization_type',
             'market_organizations.organization_subcategory',
             'market_organizations.website_url',
+            'market_organizations.website_domain',
             'market_organizations.procurement_page_url',
             'market_organizations.leadership_page_url',
             'market_organizations.news_page_url',
@@ -6479,16 +6487,17 @@ Route::get('/sls/organizations/crawler-results', function (Request $request) use
         ->orderByDesc('market_organizations.last_crawled_at')
         ->orderBy('market_organizations.country_iso')
         ->orderBy('market_organizations.name')
-        ->orderBy('contacts.person_name')
-        ->limit($limit)
-        ->get();
+        ->orderBy('contacts.person_name');
 
     if ($export) {
         $fileName = 'crawler-results-' . now('America/Chicago')->format('Ymd-His') . '.csv';
 
-        return response()->streamDownload(function () use ($rows) {
+        return response()->streamDownload(function () use ($rowsQuery) {
             $out = fopen('php://output', 'w');
             fputcsv($out, [
+                'organization_id',
+                'contact_id',
+                'product_id',
                 'crawler',
                 'organization',
                 'country_iso',
@@ -6496,6 +6505,7 @@ Route::get('/sls/organizations/crawler-results', function (Request $request) use
                 'type',
                 'subcategory',
                 'website_url',
+                'website_domain',
                 'procurement_page_url',
                 'leadership_page_url',
                 'news_page_url',
@@ -6512,8 +6522,11 @@ Route::get('/sls/organizations/crawler-results', function (Request $request) use
                 'last_error',
             ]);
 
-            foreach ($rows as $row) {
+            foreach ($rowsQuery->cursor() as $row) {
                 fputcsv($out, [
+                    $row->organization_id,
+                    $row->contact_id,
+                    $row->product_id,
                     $row->crawler_name,
                     $row->organization_name,
                     $row->country_iso,
@@ -6521,6 +6534,7 @@ Route::get('/sls/organizations/crawler-results', function (Request $request) use
                     $row->organization_type,
                     $row->organization_subcategory,
                     $row->website_url,
+                    $row->website_domain,
                     $row->procurement_page_url,
                     $row->leadership_page_url,
                     $row->news_page_url,
@@ -6541,6 +6555,8 @@ Route::get('/sls/organizations/crawler-results', function (Request $request) use
             fclose($out);
         }, $fileName, ['Content-Type' => 'text/csv']);
     }
+
+    $rows = $rowsQuery->limit(750)->get();
 
     $summary = [
         'rows' => $rows->count(),

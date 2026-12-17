@@ -160,7 +160,7 @@
             <div>
                 <p class="eyebrow">Results</p>
                 <h2>Captured emails and URLs</h2>
-                <p class="muted">Showing up to 750 rows on screen. Export CSV includes up to 5,000 rows for the same filters.</p>
+                <p class="muted">Showing up to 750 rows on screen. Export CSV includes all rows for the same filters.</p>
             </div>
             <div class="table-wrap">
                 <table class="data-table crawler-results-table">
