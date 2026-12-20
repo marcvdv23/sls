@@ -6322,6 +6322,7 @@ Route::post('/sls/organizations/campaign-review/{review}/accept', [CampaignOrgan
 Route::post('/sls/organizations/campaign-review/{review}/reject', [CampaignOrganizationReviewController::class, 'reject'])->name('sls.organizations.campaignReview.reject');
 Route::post('/sls/organizations/campaign-review/{review}/create', [CampaignOrganizationReviewController::class, 'create'])->name('sls.organizations.campaignReview.create');
 Route::post('/sls/organizations/campaign-review/{review}/merge', [CampaignOrganizationReviewController::class, 'merge'])->name('sls.organizations.campaignReview.merge');
+Route::post('/sls/organizations/campaign-review/{review}/head', [CampaignOrganizationReviewController::class, 'attachHead'])->name('sls.organizations.campaignReview.head');
 
 Route::get('/sls/organizations', function (Request $request) use ($marketOrganizationTypes, $marketIndustries, $marketOrganizationSubcategories, $marketCrawlerTypes, $marketLeadStatuses, $seedMarketCrawlers, $normalizeCountryForOrganization) {
     $seedMarketCrawlers();

@@ -7,6 +7,7 @@ use App\Models\MarketOrganization;
 use App\Models\Product;
 use App\Services\AccessControlService;
 use App\Services\CampaignOrganizationMatcher;
+use App\Services\CampaignHeadContactService;
 use App\Services\MarketOrganizationMergeService;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\Request;
@@ -35,6 +36,7 @@ class CampaignOrganizationReviewController extends Controller
                 ->where('organization_name', 'like', '%' . $request->query('q') . '%')
                 ->orWhere('country', 'like', '%' . $request->query('q') . '%')))
             ->orderBy('country')->orderBy('organization_name')->paginate(25)->withQueryString();
+        $reviews->getCollection()->load('matchedOrganization.contacts');
         $candidateIds = $reviews->getCollection()->flatMap(fn ($review) => array_diff($review->candidate_ids ?: [], $review->rejected_ids ?: []))->unique();
         $candidates = MarketOrganization::query()->withCount(['contacts', 'activities', 'tasks', 'communications'])
             ->whereIn('id', $candidateIds)->get()->keyBy('id');
@@ -52,21 +54,27 @@ class CampaignOrganizationReviewController extends Controller
             "Searched SLS: {$counts['needs_review']} need review, {$counts['matched']} clear matches, {$counts['missing']} without similar records, {$counts['unchanged']} previous decisions kept.");
     }
 
-    public function accept(Request $request, CampaignOrganizationReview $review)
+    public function accept(Request $request, CampaignOrganizationReview $review, CampaignHeadContactService $heads)
     {
         $this->authorizeReview('update');
         $data = $request->validate(['organization_id' => ['required', 'integer']]);
-        $this->assertReviewable($review);
-        $organization = $this->candidate($review, (int) $data['organization_id']);
-        $review->update([
-            'matched_organization_id' => $organization->id,
-            'status' => 'matched',
-            'match_reason' => 'Match accepted by reviewer.',
-            'reviewed_by' => auth()->id(),
-            'reviewed_at' => now(),
-        ]);
+        $organization = DB::transaction(function () use ($review, $data, $heads) {
+            $review = CampaignOrganizationReview::query()->lockForUpdate()->findOrFail($review->id);
+            $this->assertReviewable($review);
+            $organization = $this->candidate($review, (int) $data['organization_id']);
+            $heads->attach($review, $organization);
+            $review->update([
+                'matched_organization_id' => $organization->id,
+                'status' => 'matched',
+                'match_reason' => 'Match accepted by reviewer; named head linked as a contact.',
+                'reviewed_by' => auth()->id(),
+                'reviewed_at' => now(),
+            ]);
 
-        return back()->with('status', 'Matched to SLS organization #' . $organization->id . '. No CRM records were combined.');
+            return $organization;
+        });
+
+        return back()->with('status', 'Matched to SLS organization #' . $organization->id . ' and saved its named head as a contact. No CRM records were combined.');
     }
 
     public function reject(Request $request, CampaignOrganizationReview $review)
@@ -85,7 +93,7 @@ class CampaignOrganizationReviewController extends Controller
         return back()->with('status', 'Candidate rejected for this campaign row. The SLS organization was not deleted.');
     }
 
-    public function create(Request $request, CampaignOrganizationReview $review)
+    public function create(Request $request, CampaignOrganizationReview $review, CampaignHeadContactService $heads)
     {
         $this->authorizeReview('update');
         $data = $request->validate([
@@ -97,7 +105,7 @@ class CampaignOrganizationReviewController extends Controller
             throw ValidationException::withMessages(['country' => 'Resolve the country ISO code before adding this organization.']);
         }
 
-        $organization = DB::transaction(function () use ($review, $data) {
+        $organization = DB::transaction(function () use ($review, $data, $heads) {
             $review = CampaignOrganizationReview::query()->lockForUpdate()->findOrFail($review->id);
             $this->assertCanCreate($review);
             $activeIds = array_diff($review->candidate_ids ?: [], $review->rejected_ids ?: []);
@@ -135,6 +143,7 @@ class CampaignOrganizationReviewController extends Controller
                 'lead_source' => 'Social security heads campaign',
                 'source_fingerprint' => hash('sha256', 'campaign-organization|' . WorkspaceContext::currentWorkspaceId() . '|' . $review->id),
             ]);
+            $heads->attach($review, $organization);
             $review->update([
                 'matched_organization_id' => $organization->id,
                 'status' => 'matched',
@@ -149,7 +158,7 @@ class CampaignOrganizationReviewController extends Controller
         return back()->with('status', 'Added and linked SLS organization #' . $organization->id . '.');
     }
 
-    public function merge(Request $request, CampaignOrganizationReview $review, MarketOrganizationMergeService $merger)
+    public function merge(Request $request, CampaignOrganizationReview $review, MarketOrganizationMergeService $merger, CampaignHeadContactService $heads)
     {
         $this->authorizeReview('update');
         $data = $request->validate([
@@ -160,8 +169,9 @@ class CampaignOrganizationReviewController extends Controller
         $this->assertReviewable($review);
         $target = $this->candidate($review, (int) $data['target_id']);
         $source = $this->candidate($review, (int) $data['source_id']);
-        DB::transaction(function () use ($merger, $target, $source, $review) {
+        DB::transaction(function () use ($merger, $target, $source, $review, $heads) {
             $merger->merge($target, $source, auth()->id());
+            $heads->attach($review, $target);
             $review->update([
                 'candidate_ids' => [$target->id],
                 'matched_organization_id' => $target->id,
@@ -172,7 +182,17 @@ class CampaignOrganizationReviewController extends Controller
             ]);
         });
 
-        return back()->with('status', 'SLS records merged into #' . $target->id . '. Linked records were moved.');
+        return back()->with('status', 'SLS records merged into #' . $target->id . '. Linked records and the named head contact were saved.');
+    }
+
+    public function attachHead(CampaignOrganizationReview $review, CampaignHeadContactService $heads)
+    {
+        $this->authorizeReview('update');
+        abort_unless($review->campaign_key === CampaignOrganizationMatcher::CAMPAIGN
+            && $review->status === 'matched' && $review->matchedOrganization, 404);
+        DB::transaction(fn () => $heads->attach($review, $review->matchedOrganization));
+
+        return back()->with('status', 'Named head is linked to SLS organization #' . $review->matched_organization_id . '.');
     }
 
     private function assertReviewable(CampaignOrganizationReview $review): void

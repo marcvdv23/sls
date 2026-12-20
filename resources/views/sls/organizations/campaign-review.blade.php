@@ -94,7 +94,7 @@
                                     <div class="match-actions">
                                         <form method="post" action="{{ route('sls.organizations.campaignReview.accept', $review) }}">
                                             @csrf <input type="hidden" name="organization_id" value="{{ $candidate->id }}">
-                                            <button class="button" type="submit">Accept match</button>
+                                            <button class="button" type="submit">Confirm + save head</button>
                                         </form>
                                         <form method="post" action="{{ route('sls.organizations.campaignReview.reject', $review) }}">
                                             @csrf <input type="hidden" name="organization_id" value="{{ $candidate->id }}">
@@ -116,7 +116,7 @@
                                     <select name="source_id" required><option value="">Select</option>@foreach ($options as $candidate)<option value="{{ $candidate->id }}">#{{ $candidate->id }} {{ $candidate->name }}</option>@endforeach</select>
                                 </label>
                                 <label><span>Confirm</span><input type="checkbox" name="confirm_merge" value="1" required></label>
-                                <button class="button secondary" type="submit">Merge SLS records</button>
+                                <button class="button secondary" type="submit">Merge + save head</button>
                             </form>
                         @endif
                         @if (in_array($review->status, ['needs_review', 'missing'], true) && $options->isEmpty())
@@ -135,6 +135,12 @@
                         @endif
                         @if ($review->matchedOrganization)
                             <p class="match-muted">Linked to <a href="{{ route('sls.organizations.show', $review->matchedOrganization) }}">#{{ $review->matchedOrganization->id }} {{ $review->matchedOrganization->name }}</a></p>
+                            @if ($review->head_name && ! $review->matchedOrganization->contacts->contains(fn ($contact) => \App\Services\CampaignOrganizationMatcher::normalize($contact->person_name) === \App\Services\CampaignOrganizationMatcher::normalize($review->head_name)))
+                                <form method="post" action="{{ route('sls.organizations.campaignReview.head', $review) }}">
+                                    @csrf
+                                    <button class="button secondary" type="submit">Add head contact</button>
+                                </form>
+                            @endif
                         @endif
                     </div>
                 </article>
